@@ -71,9 +71,26 @@ async fn overview(State(s): State<St>, _u: User, Query(q): Query<HashMap<String,
         },
         "services": services,
         "network": { "port": port, "addresses": addresses, "lanUrls": lan_addresses().iter().map(|a| format!("http://{a}:{port}")).collect::<Vec<_>>() },
-        "video": { "status": "not_available", "message": "El análisis de video todavía no forma parte de Borregos Performance; no hay reproductor ni archivos de video que supervisar." },
+        "video": video_status(&s),
         "devices": devices,
         "errors": errors,
         "activity": mon.recent(q.get("level").map(String::as_str).filter(|l| ["info", "warn", "error"].contains(l)), 200),
     })))
+}
+
+/// Video library status. Reports FFmpeg without running it (it is resolved on first export/recording).
+fn video_status(s: &St) -> Value {
+    let (n, bytes) = {
+        let c = db::lock(&s.db);
+        (db::count(&c, "SELECT count(*) FROM videos", []).unwrap_or(0),
+         db::count(&c, "SELECT coalesce(sum(size_bytes),0) FROM videos", []).unwrap_or(0))
+    };
+    let ff = match super::media::known() {
+        Some(Some(v)) => format!("FFmpeg {v} listo para exportar"),
+        Some(None) => "FFmpeg no disponible: la exportación a MP4 está desactivada".to_string(),
+        None if cfg!(bp_bundled_ffmpeg) => "FFmpeg incluido; se prepara en el primer uso".to_string(),
+        None => "FFmpeg se comprobará al exportar".to_string(),
+    };
+    json!({ "status": if matches!(super::media::known(), Some(None)) { "error" } else { "ok" },
+            "message": format!("{n} video(s) · {:.1} GB · {ff}", bytes as f64 / 1e9), "count": n, "bytes": bytes })
 }

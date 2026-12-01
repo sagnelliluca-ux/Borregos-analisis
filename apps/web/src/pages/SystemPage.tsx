@@ -118,7 +118,7 @@ export function SystemPage() {
                 </div>
                 <hr className="divider" />
                 <div style={{ display: 'flex', gap: 10 }}>
-                  <StatusDot status="off" />
+                  <StatusDot status={d.video.status === 'ok' ? 'ok' : d.video.status === 'error' ? 'error' : 'off'} />
                   <div><div style={{ fontWeight: 600 }}>Video</div><div className="faint" style={{ fontSize: 13 }}>{d.video.message}</div></div>
                 </div>
                 {d.app.dataDir && <><hr className="divider" /><div><div className="dim" style={{ fontSize: 13 }}>Carpeta de datos</div><div className="faint" style={{ fontSize: 12, wordBreak: 'break-all' }}>{d.app.dataDir}</div></div></>}

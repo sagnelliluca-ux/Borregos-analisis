@@ -8,3 +8,6 @@ test-results
 apps/desktop/target
 apps/desktop/gen
 # Release/ holds the distributable BorregosPerformance.exe (tracked on purpose)
+
+# Embedded FFmpeg (downloaded by scripts/build-windows.sh)
+apps/desktop/assets/ffmpeg

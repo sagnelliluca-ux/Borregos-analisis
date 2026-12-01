@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import os from 'node:os';
 import type { LiveHub } from '../lib/hub.js';
 import { recent, startedAt } from '../lib/activity.js';
+import { ffmpegVersion } from '../lib/media.js';
 
 let lastCpu = process.cpuUsage();
 let lastAt = process.hrtime.bigint();
@@ -50,7 +51,12 @@ export default async function systemRoutes(app: FastifyInstance, opts: { hub: Li
         { name: 'Base de datos (PostgreSQL)', status: dbOk ? 'ok' : 'error', detail: dbOk ? 'Conectada' : 'Sin conexión' },
       ],
       network: { port: null, addresses: Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a!.address), lanUrls: [] },
-      video: { status: 'not_available', message: 'El análisis de video todavía no forma parte de Borregos Performance; no hay reproductor ni archivos de video que supervisar.' },
+      video: await (async () => {
+        const v = (await app.db.query('SELECT count(*)::int AS n, coalesce(sum(size_bytes),0)::bigint AS b FROM videos')).rows[0];
+        const ff = await ffmpegVersion();
+        return { status: ff ? 'ok' : 'error', count: v.n, bytes: Number(v.b),
+          message: `${v.n} video(s) · ${(Number(v.b) / 1e9).toFixed(1)} GB · ${ff ? `FFmpeg ${ff} listo para exportar` : 'FFmpeg no disponible: la exportación a MP4 está desactivada'}` };
+      })(),
       devices,
       errors: recent('error', 50),
       activity: recent(q.level && ['info', 'warn', 'error'].includes(q.level) ? q.level : undefined, 200),

@@ -54,11 +54,22 @@ shim con las piezas del runtime de C++ de MSVC que necesita (`msvc_shim.c`).
 | Sin WebView2 → aviso en español y salida limpia | .exe bajo Wine (captura) | ✔ |
 | Ventana: abre la interfaz, 2.ª instancia enfoca, «Abrir controlador» abre otra ventana de la app, enlaces externos bloqueados, cerrar → apagado ordenado | Mismo código con WebKitGTK (Linux) | ✔ |
 | Reposo del motor (servidor + BD) | Linux nativo | 7 MB RAM, 0 % CPU, 3 hilos |
+| .exe con FFmpeg embebido: arranca, sirve la interfaz nueva (Análisis de video, Videoteca), contrato de 64 comprobaciones | .exe bajo Wine | ✔ |
+| Contrato de video (50 comprobaciones: subida reanudable, Range, permisos, sincronía, clips, listas, exportación MP4) | Servidor Rust nativo · Node | ✔ en ambos |
+| E2E de video en navegador (subida, sincronía, búsqueda, salto exacto, reproducir todo, línea de tiempo, clip, lista, exportación, jugador, comparación, iPad) | Servidor Rust nativo · Node | ✔ en ambos |
+| E2E de grabación en vivo con cámara (subida durante la grabación, acción ubicada sin sincronizar) | Servidor Rust nativo · Node | ✔ en ambos |
+| Descompresión del FFmpeg embebido con el mismo decodificador que usa la app | `cargo test` | ✔ |
 
 **No probado en un Windows real con WebView2**: el entorno de compilación no tiene Windows y Wine no incluye
-WebView2. El primer arranque en un PC con Windows es la prueba que falta (ventana WebView2, cortafuegos, SmartScreen).
+WebView2. El primer arranque en un PC con Windows es la prueba que falta (ventana WebView2, cortafuegos, SmartScreen,
+permiso de cámara de WebView2). El FFmpeg de Windows embebido no se ejecutó en este entorno; la exportación y la
+reparación de grabaciones se probaron con el mismo código del servidor usando FFmpeg nativo de Linux.
+
+## FFmpeg
+El .exe incluye FFmpeg 9.0.2 (GPLv3, ver `THIRD-PARTY-NOTICES.md`) comprimido (28 MB). Se extrae la primera vez
+que se exporta o se termina una grabación, en `%LOCALAPPDATA%\BorregosPerformance\tools`. Si `FFMPEG_PATH` está
+definido, se usa ese en su lugar. Sin FFmpeg la app sigue reproduciendo, sincronizando, buscando y creando clips;
+solo la exportación a MP4 queda desactivada.
 
 ## Lo que no existe todavía
-Análisis de video, sincronización video–estadísticas, búsqueda de jugadas por video, informes PDF/CSV y análisis
-de rotaciones/táctico **no forman parte de la aplicación** (no existían en la versión web), así que no se pudieron
-«mantener» ni probar («reproducir un video» no es posible). El Centro de control lo indica en la tarjeta de Video.
+Informes PDF/CSV y análisis avanzado de rotaciones no forman parte de la aplicación todavía.

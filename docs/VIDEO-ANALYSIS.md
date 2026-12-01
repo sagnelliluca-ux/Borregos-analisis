@@ -68,3 +68,24 @@ acciones) se filtra en milisegundos, también en el iPad y sin conexión.
 | Archivo subido (MP4/WebM/MOV H.264) | ✔ | — | puntos de sincronización |
 | Cámara del ordenador / capturadora USB (getUserMedia) | ✔ en vivo | ✔ MediaRecorder → servidor por bloques | automática (origen = inicio de grabación) |
 | URL externa (MP4/WebM directo) | ✔ si el navegador la soporta | — | puntos de sincronización |
+
+## 9. Uso (pantallas)
+- **Videoteca** (`/videos`): videos por temporada y partido, varias fuentes por partido, subida con progreso,
+  enlaces externos, renombrar/eliminar (las acciones nunca se borran) y exportaciones descargables.
+- **Análisis de video** (`/analysis`): filtros combinables + colecciones rápidas; resultados con miniatura,
+  dorsal, nombre, equipo, fundamento, valoración, set, rotación, marcador y tiempos (video y hora real).
+  Clic = salta al pre-roll y reproduce con resaltado del instante. *Reproducir todo* con pausa entre clips
+  (o esperar al usuario), bucle, velocidad, anterior/siguiente (P/N). Línea de tiempo con marcadores por
+  fundamento (letra + color; punto = anillo, error = atenuado; rival abajo), zoom, rally anterior/siguiente y
+  selección múltiple (Mayús/Ctrl). Pestañas: Clips (I/O marcan entrada/salida), Listas (ordenar, quitar,
+  reproducir, exportar), Sincronización (anclar, ajuste fino, retrasos y márgenes) y Comparar jugadores.
+  Modo presentación con título superpuesto.
+- **Centro de partido** → *Video en vivo*: cámara del ordenador, tablet o teléfono; la grabación se sube por
+  partes mientras se graba y su origen se fija con el reloj del servidor, así que cada acción registrada queda
+  ubicada sin sincronizar a mano.
+- **Ficha de jugador**: estadísticas a partir de las acciones, colecciones de video por fundamento y comparación.
+- **iPad/móvil unido con código**: botón de video en el controlador → `/scout/:id/video` (solo lectura).
+
+## 10. Pruebas
+`e2e/video.mjs` y `e2e/live-video.mjs` (Playwright) ejecutan los flujos reales contra un video generado con FFmpeg
+y una cámara simulada; `apps/desktop/tests/video-contract.mjs` valida la API en ambos servidores.

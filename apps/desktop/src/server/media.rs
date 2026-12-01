@@ -37,6 +37,9 @@ fn bundled(data_dir: &Path) -> Option<PathBuf> {
 #[cfg(not(bp_bundled_ffmpeg))]
 fn bundled(_: &Path) -> Option<PathBuf> { None }
 
+/// Resolution result if already known (None = not resolved yet).
+pub fn known() -> Option<Option<String>> { FFMPEG.get().map(|o| o.as_ref().map(|(_, v)| v.clone())) }
+
 async fn version_of(bin: &Path) -> Option<String> {
     let out = command(bin).args(["-hide_banner", "-version"]).output().await.ok()?;
     if !out.status.success() { return None; }
@@ -44,13 +47,13 @@ async fn version_of(bin: &Path) -> Option<String> {
     Some(text.split_whitespace().nth(2).unwrap_or("desconocida").to_string())
 }
 
-/// FFmpeg path and version, resolved once: embedded copy → FFMPEG_PATH → `ffmpeg` on PATH.
+/// FFmpeg path and version, resolved once: FFMPEG_PATH → embedded copy → `ffmpeg` on PATH.
 pub async fn ffmpeg(data_dir: &Path) -> Option<(PathBuf, String)> {
     if let Some(v) = FFMPEG.get() { return v.clone(); }
     let mut candidates: Vec<PathBuf> = vec![];
+    if let Some(p) = std::env::var_os("FFMPEG_PATH") { candidates.push(PathBuf::from(p)); }
     let dd = data_dir.to_path_buf();
     if let Ok(Some(p)) = tokio::task::spawn_blocking(move || bundled(&dd)).await { candidates.push(p); }
-    if let Some(p) = std::env::var_os("FFMPEG_PATH") { candidates.push(PathBuf::from(p)); }
     candidates.push(PathBuf::from(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }));
     let mut found = None;
     for c in candidates {
@@ -127,3 +130,17 @@ pub async fn export_compilation(bin: &Path, segments: &[Segment], out: &Path, mu
 }
 
 fn last_lines(s: &str) -> String { s.lines().filter(|l| !l.trim().is_empty()).rev().take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" ") }
+
+#[cfg(test)]
+mod tests {
+    /// The embedded FFmpeg must decompress with the same decoder the app uses at run time.
+    #[test]
+    fn bundled_ffmpeg_decompresses() {
+        let p = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ffmpeg/ffmpeg.exe.xz");
+        let Ok(xz) = std::fs::read(p) else { eprintln!("no bundled FFmpeg asset; skipped"); return };
+        let mut out = Vec::new();
+        lzma_rs::xz_decompress(&mut std::io::Cursor::new(xz), &mut out).expect("xz");
+        assert_eq!(&out[..2], b"MZ");
+        assert!(out.len() > 50_000_000);
+    }
+}
