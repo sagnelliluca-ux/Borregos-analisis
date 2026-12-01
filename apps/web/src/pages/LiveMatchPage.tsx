@@ -10,6 +10,7 @@ import type { LiveSync, SyncSnapshot } from '../lib/live/sync';
 import { SetStartPanel, SyncBadge, describeAction, eff, ownSide, pct, playerIndex, teamColor, teamName, teamOf, teamShort } from '../components/live';
 import { ComparisonMeters, LeadChart, type MeterMetric } from '../components/charts';
 import { BrandLogo, ErrorAlert, Icon, Segmented } from '../components/ui';
+import { LiveRecorder } from '../components/video/LiveRecorder';
 
 /** Desktop match center: scoreboard, connected devices, live statistics and the rally feed. */
 export function LiveMatchPage() {
@@ -43,6 +44,7 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
         </div>
         <div className="spacer" />
         <SyncBadge status={snap.status} pending={snap.pendingCount} />
+        <Link className="btn" to={`/analysis?match=${boot.match.id}`}><Icon name="video" size={16} /> Video</Link>
         {canWrite && <Link className="btn btn-tinted" to={`/scout/${boot.match.id}`} target="_blank"><Icon name="tablet" size={16} /> Abrir controlador</Link>}
         {canWrite && state.phase === 'finished' && !finished && (
           <button className="btn btn-primary" disabled={finish.isPending} onClick={() => finish.mutate()}>Cerrar partido</button>
@@ -63,6 +65,7 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
       <div className="live-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {canWrite && <ConnectPanel matchId={boot.match.id} snap={snap} />}
+          {canWrite && <LiveRecorder matchId={boot.match.id} />}
           {canWrite && state.phase !== 'in_set' && state.phase !== 'finished' && (
             <div className="panel"><div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} /></div></div>
           )}
