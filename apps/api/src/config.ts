@@ -11,7 +11,8 @@ export const config = {
   // In production a real secret is mandatory; in development a fixed one keeps sessions across restarts.
   jwtSecret: required('JWT_SECRET', isProd ? undefined : 'dev-only-secret-change-me-dev-only-secret'),
   port: Number(process.env.PORT ?? 4000),
-  host: process.env.HOST ?? '127.0.0.1',
+  // 0.0.0.0 so phones and tablets on the venue network can reach this computer.
+  host: process.env.HOST ?? '0.0.0.0',
   secureCookies: isProd,
   sessionDays: 14,
 };

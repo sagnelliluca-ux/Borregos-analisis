@@ -54,11 +54,10 @@ async function loadRoster(db: Queryable, teamId: string, seasonId: string) {
 }
 
 async function loadLineup(db: Queryable, teamId: string, seasonId: string) {
-  const [slots, libs, roster] = await Promise.all([
-    db.query('SELECT slot, player_id FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]),
-    db.query('SELECT player_id FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]),
-    loadRoster(db, teamId, seasonId),
-  ]);
+  // Sequential on purpose: `db` may be a single transaction client, which must not run queries concurrently.
+  const slots = await db.query('SELECT slot, player_id FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]);
+  const libs = await db.query('SELECT player_id FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]);
+  const roster = await loadRoster(db, teamId, seasonId);
   const lineup = { slots: Object.fromEntries(SLOTS.map((s) => [s, null])) as Record<number, string | null>, liberos: [] as string[] };
   for (const r of slots.rows) lineup.slots[r.slot] = r.player_id;
   lineup.liberos = libs.rows.map((r) => r.player_id);

@@ -44,6 +44,21 @@ pnpm dev:web
 
 Open http://localhost:5173 and choose **Create a workspace**.
 
+## Usarlo en un partido (un solo ordenador, móviles por Wi-Fi)
+
+```bash
+pnpm --filter @volleyscope/web build
+```
+
+```bash
+pnpm --filter @volleyscope/api start
+```
+
+La API sirve también la web en el puerto 4000 y escucha en toda la red local. Abre
+`http://localhost:4000` en el ordenador; los móviles/iPad de la misma Wi-Fi usan el QR que aparece
+en la pantalla en vivo. Ver [`docs/LIVE-SCOUTING.md`](docs/LIVE-SCOUTING.md). Opcional: `PUBLIC_URL` para
+fijar la dirección que se codifica en el QR.
+
 ## Tests
 
 ```bash
@@ -54,8 +69,12 @@ Runs domain unit tests and API integration tests (the latter against the
 `volleyscope_test` database, which is wiped per test file; override with
 `TEST_DATABASE_URL`).
 
-End-to-end (needs the API and a built web app running, e.g. `pnpm --filter @volleyscope/web build && pnpm --filter @volleyscope/web preview`):
+End-to-end (build the web app and start the API as above):
 
 ```bash
-node e2e/phase1.mjs http://localhost:4173
+node e2e/phase1.mjs http://localhost:4000
+```
+
+```bash
+node e2e/live.mjs http://localhost:4000
 ```

@@ -14,6 +14,7 @@ export function Layout() {
           <NavLink to="/" end><Icon name="dashboard" /> Dashboard</NavLink>
           <NavLink to="/teams"><Icon name="teams" /> Teams</NavLink>
           <NavLink to="/players"><Icon name="players" /> Players</NavLink>
+          <NavLink to="/matches"><Icon name="matches" /> Matches</NavLink>
           <NavLink to="/settings"><Icon name="settings" /> Settings</NavLink>
         </nav>
         <div className="sidebar-foot">

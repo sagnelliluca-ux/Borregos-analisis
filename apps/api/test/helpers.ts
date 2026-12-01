@@ -10,7 +10,7 @@ export async function setup() {
   const pool = createPool(TEST_DB);
   await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
   await migrate(pool, () => {});
-  const app = await buildApp({ db: pool, jwtSecret: 'test-secret-test-secret-test-secret' });
+  const app = await buildApp({ db: pool, jwtSecret: 'test-secret-test-secret-test-secret', databaseUrl: TEST_DB });
   return { app, pool };
 }
 
@@ -18,11 +18,12 @@ export async function setup() {
 export class Client {
   cookie = '';
   constructor(private app: FastifyInstance) {}
+  bearer = '';
   async req(method: string, url: string, body?: unknown): Promise<LightMyRequestResponse & { body: string; data: any }> {
     const res = await this.app.inject({
       method: method as any,
       url,
-      headers: { ...(this.cookie ? { cookie: this.cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: { ...(this.bearer ? { authorization: `Bearer ${this.bearer}` } : {}), ...(this.cookie ? { cookie: this.cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       payload: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = res.headers['set-cookie'];

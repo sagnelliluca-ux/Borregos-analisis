@@ -1,0 +1,358 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  POSITION_ABBR, SLOTS, findEvaluation, findSkill, other, rotationOf,
+  type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type Side, type SkillDef,
+} from '@volleyscope/domain';
+import { deviceToken, clearDeviceToken, defaultDeviceLabel } from '../lib/live/device';
+import { useLiveMatch, type Bootstrap } from '../lib/live/useLiveMatch';
+import { SetStartPanel, SyncBadge, describeAction, playerIndex, teamColor, teamOf, teamShort, useWide } from '../components/live';
+import type { RosterPlayer } from '../lib/live/useLiveMatch';
+
+type Step = 'player' | 'skill' | 'result' | 'extras' | 'confirm';
+interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
+interface Settings { confirm: boolean; ask: Record<ExtraKey, boolean> }
+
+const DEFAULT_SETTINGS: Settings = { confirm: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
+const EXTRA_LABEL: Record<ExtraKey, string> = { startZone: 'Zona de origen', endZone: 'Zona de destino', type: 'Tipo', blockers: 'Bloqueadores' };
+
+function load<T>(key: string, fallback: T): T {
+  try { const v = localStorage.getItem(key); return v ? { ...fallback, ...JSON.parse(v) } : fallback; } catch { return fallback; }
+}
+function save(key: string, v: unknown) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage unavailable */ } }
+
+export function ScoutController() {
+  const { matchId } = useParams() as { matchId: string };
+  const token = useMemo(() => deviceToken(matchId), [matchId]);
+  const live = useLiveMatch(matchId, token, defaultDeviceLabel());
+  const { boot, bootError, snap, state, sync } = live;
+
+  if (bootError) {
+    const unauthorized = bootError.status === 401 || bootError.status === 403;
+    return (
+      <div className="scout"><div className="scout-center">
+        <h1>{unauthorized ? 'Este dispositivo no está conectado al partido' : 'No se pudo cargar el partido'}</h1>
+        <p className="dim">{bootError.message}</p>
+        <Link className="register-btn" style={{ display: 'grid', placeItems: 'center' }} to="/join" onClick={() => clearDeviceToken(matchId)}>Unirse con código</Link>
+      </div></div>
+    );
+  }
+  if (!boot || !state || !sync || !snap) return <div className="scout"><div className="scout-center dim">Cargando partido…</div></div>;
+  if (snap.status === 'revoked') {
+    return (
+      <div className="scout"><div className="scout-center">
+        <SyncBadge status="revoked" pending={snap.pendingCount} />
+        <h1>Acceso cerrado</h1>
+        <p className="dim">{snap.lastError ?? 'El organizador cerró la sesión de este partido.'}</p>
+        {snap.pendingCount > 0 && <p style={{ color: 'var(--warning)' }}>{snap.pendingCount} acciones de este dispositivo no llegaron a enviarse. Siguen guardadas aquí.</p>}
+        <Link className="register-btn" style={{ display: 'grid', placeItems: 'center' }} to="/join" onClick={() => clearDeviceToken(matchId)}>Unirse de nuevo</Link>
+      </div></div>
+    );
+  }
+  return <Controller boot={boot} live={live} />;
+}
+
+function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof useLiveMatch> }) {
+  const state = live.state!;
+  const snap = live.snap!;
+  const sync = live.sync!;
+  const wide = useWide();
+  const matchId = boot.match.id;
+  const players = useMemo(() => playerIndex(boot), [boot]);
+
+  const [side, setSideRaw] = useState<Side>(() => load(`vs.side.${matchId}`, { v: 'H' as Side }).v);
+  const setSide = (s: Side) => { setSideRaw(s); save(`vs.side.${matchId}`, { v: s }); reset(); };
+  const [settings, setSettingsRaw] = useState<Settings>(() => load('vs.scoutSettings', DEFAULT_SETTINGS));
+  const setSettings = (s: Settings) => { setSettingsRaw(s); save('vs.scoutSettings', s); };
+  const [draft, setDraft] = useState<Draft>({ extras: {} });
+  const [step, setStep] = useState<Step>('player');
+  const [menu, setMenu] = useState(false);
+  const [toast, setToast] = useState<{ text: string; opId: string; warn?: boolean } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  const set = state.sets[state.sets.length - 1];
+  const canWrite = boot.you.canWrite;
+  const skill = draft.skill ? findSkill(boot.dictionary, draft.skill) : undefined;
+  const askExtras = (s?: SkillDef) => (s?.extras ?? []).filter((k) => settings.ask[k] && (k !== 'type' || s?.types?.length));
+
+  function reset() { setDraft({ extras: {} }); setStep('player'); }
+
+  function showToast(text: string, opId: string, warn = false) {
+    setToast({ text, opId, warn });
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
+  }
+
+  async function record(payload: OpPayload, text: string) {
+    const id = await sync.record(payload);
+    navigator.vibrate?.(15);
+    showToast(text, id);
+    return id;
+  }
+
+  async function register(d: Draft = draft) {
+    if (d.playerId === undefined || !d.skill || !d.evaluation) return;
+    const extras = Object.fromEntries(Object.entries(d.extras).filter(([, v]) => v != null && v !== '')) as ActionExtras;
+    const desc = describeAction(boot, players, { playerId: d.playerId, skill: d.skill, evaluation: d.evaluation });
+    await record({ type: 'action', side, playerId: d.playerId, skill: d.skill, evaluation: d.evaluation, ...(Object.keys(extras).length ? { extras } : {}) },
+      `✓ ${desc.who} · ${desc.skill} · ${desc.result}`);
+    reset();
+  }
+
+  function pickPlayer(id: string | null) { setDraft({ playerId: id, extras: {} }); setStep('skill'); }
+  function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
+  function pickResult(e: EvaluationDef) {
+    const next = { ...draft, evaluation: e.code };
+    setDraft(next);
+    if (askExtras(skill).length) setStep('extras');
+    else if (settings.confirm) setStep('confirm');
+    else void register(next);
+  }
+  function back() {
+    if (step === 'confirm') setStep(askExtras(skill).length ? 'extras' : 'result');
+    else if (step === 'extras') setStep('result');
+    else if (step === 'result') setStep('skill');
+    else if (step === 'skill') setStep('player');
+  }
+
+  /** Undo the most recent op from THIS device that is still in effect. */
+  async function undoLast() {
+    const voided = new Set(state.voided);
+    const mine = snap.ops
+      .filter((o) => o.deviceId === sync.deviceId && o.status !== 'rejected' && o.payload.type !== 'void' && o.payload.type !== 'amend' && !voided.has(o.id))
+      .sort((a, b) => b.deviceSeq - a.deviceSeq)[0];
+    if (!mine) { showToast('Nada que deshacer en este dispositivo', '', true); return; }
+    await sync.record({ type: 'void', targetId: mine.id });
+    setToast({ text: '↶ Última acción anulada', opId: '' });
+  }
+
+  // Feedback when one of this device's ops is rejected by the match rules (e.g. set already over).
+  const lastRejected = state.rejected.find((r) => r.opId === toast?.opId);
+  useEffect(() => {
+    if (lastRejected) setToast({ text: `No aplicado: ${lastRejected.message}`, opId: '', warn: true });
+  }, [lastRejected]);
+
+  // ───── Header ─────
+  const header = (
+    <div className="scout-top">
+      <SyncBadge status={snap.status} pending={snap.pendingCount} />
+      <div className="scout-score" aria-label="Marcador">
+        <span className="tm">{boot.match.homeShort}</span>
+        {set?.servingSide === 'H' && set.winner == null && <span className="serve-dot" title="Saca" />}
+        <span data-testid="score-home">{set?.score.H ?? 0}</span>–<span data-testid="score-away">{set?.score.A ?? 0}</span>
+        {set?.servingSide === 'A' && set.winner == null && <span className="serve-dot" title="Saca" />}
+        <span className="tm">{boot.match.awayShort}</span>
+        <span className="sets">S{set?.number ?? 1} · {state.setsWon.H}-{state.setsWon.A}</span>
+      </div>
+      <div className="side-toggle" role="group" aria-label="Equipo que registras">
+        {(['H', 'A'] as const).map((s) => (
+          <button key={s} className={side === s ? 'on' : ''} style={{ ['--team' as string]: teamColor(boot, s) }} onClick={() => setSide(s)} aria-pressed={side === s}>
+            {teamShort(boot, s)}
+          </button>
+        ))}
+      </div>
+      <button className="btn btn-ghost gear" onClick={() => setMenu(true)} aria-label="Ajustes">⚙︎</button>
+    </div>
+  );
+
+  const bottom = canWrite && state.phase === 'in_set' && (
+    <div className="scout-bottom">
+      <button onClick={undoLast}>↶ Deshacer</button>
+      {(['H', 'A'] as const).map((s) => (
+        <button key={s} onClick={() => record({ type: 'point', side: s }, `+1 punto ${teamShort(boot, s)}`)} style={{ borderTop: `3px solid ${teamColor(boot, s)}` }}>
+          + Punto {teamShort(boot, s)}
+        </button>
+      ))}
+    </div>
+  );
+
+  let body: React.ReactNode;
+  if (!canWrite) {
+    body = <div className="scout-center"><h2>Solo lectura</h2><p className="dim">Tu rol permite ver el partido, no registrar acciones.</p></div>;
+  } else if (state.phase === 'finished') {
+    body = <div className="scout-center"><h1>Partido terminado</h1><p className="live-sets">{boot.match.homeShort} {state.setsWon.H} – {state.setsWon.A} {boot.match.awayShort}</p></div>;
+  } else if (state.phase !== 'in_set') {
+    body = <div className="scout-center"><SetStartPanel boot={boot} state={state} canWrite big onStart={(p) => record(p, `Set ${state.sets.length + 1} iniciado`)} /></div>;
+  } else {
+    body = (
+      <>
+        {!wide && (
+          <div className="scout-crumbs">
+            {step !== 'player' && <button className="back" onClick={back}>‹ Atrás</button>}
+            <Crumbs boot={boot} draft={draft} players={players} side={side} />
+          </div>
+        )}
+        <div className={`scout-body ${wide ? 'wide' : ''}`}>
+          {(wide || step === 'player') && (
+            <section aria-label="Jugador">
+              <div className="scout-col-title">1 · Jugador · {teamShort(boot, side)}{set ? ` · Rot P${rotationOf(set, side)}` : ''}</div>
+              <PlayerGrid boot={boot} side={side} state={state} selected={draft.playerId} onPick={pickPlayer} />
+            </section>
+          )}
+          {(wide || step === 'skill') && (
+            <section aria-label="Acción">
+              <div className="scout-col-title">2 · Acción</div>
+              <div className={`big-grid ${wide ? '' : 'two'}`} style={wide ? { gridTemplateColumns: '1fr 1fr' } : undefined}>
+                {boot.dictionary.skills.map((s) => (
+                  <button key={s.key} className={`big-btn skill-btn ${draft.skill === s.key ? 'selected' : ''}`} disabled={draft.playerId === undefined} onClick={() => pickSkill(s)}>
+                    {s.label.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {(wide || step === 'result' || step === 'extras' || step === 'confirm') && (
+            <section aria-label="Resultado">
+              {(wide || step === 'result') && (
+                <>
+                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''}</div>
+                  {!skill ? <div className="faint" style={{ padding: 8 }}>Elige jugador y acción.</div> : (
+                    <div className="big-grid" style={{ gridTemplateColumns: '1fr' }}>
+                      {skill.evaluations.map((e) => (
+                        <button key={e.code} className={`big-btn result-btn tone-${e.tone} ${draft.evaluation === e.code ? 'selected' : ''}`} onClick={() => pickResult(e)}>
+                          {e.label}
+                          <span className="sub">{e.outcome === 'point' ? `+1 ${teamShort(boot, side)}` : e.outcome === 'error' ? `+1 ${teamShort(boot, other(side))}` : 'sigue el rally'}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {(step === 'extras' || step === 'confirm') && skill && draft.evaluation && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: wide ? 16 : 0 }}>
+                  {askExtras(skill).length > 0 && (
+                    <Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} />
+                  )}
+                  <button className="register-btn" onClick={() => register()} data-testid="register">REGISTRAR ACCIÓN</button>
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <div className="scout" data-wide={wide}>
+      {header}
+      {body}
+      {bottom}
+      {toast && (
+        <div className={`scout-toast ${toast.warn ? 'warn' : ''}`} role="status">
+          <span>{toast.text}</span>
+          {toast.opId && <button onClick={async () => { await sync.record({ type: 'void', targetId: toast.opId }); setToast({ text: '↶ Anulada', opId: '' }); }}>Deshacer</button>}
+        </div>
+      )}
+      {menu && <SettingsSheet settings={settings} onChange={setSettings} onClose={() => setMenu(false)} boot={boot} presence={snap.presence.length} />}
+    </div>
+  );
+}
+
+function Crumbs({ boot, draft, players, side }: { boot: Bootstrap; draft: Draft; players: Map<string, RosterPlayer>; side: Side }) {
+  if (draft.playerId === undefined) return <span>Elige jugador de <strong>{teamShort(boot, side)}</strong></span>;
+  const p = draft.playerId ? players.get(draft.playerId) : null;
+  const parts = [p ? `#${p.jerseyNumber} ${p.lastName}` : 'Equipo'];
+  if (draft.skill) parts.push(findSkill(boot.dictionary, draft.skill)?.label ?? draft.skill);
+  if (draft.skill && draft.evaluation) parts.push(findEvaluation(boot.dictionary, draft.skill, draft.evaluation)?.label ?? draft.evaluation);
+  return <span>{parts.map((x, i) => <span key={i}>{i > 0 && ' › '}<strong>{x}</strong></span>)}</span>;
+}
+
+function PlayerGrid({ boot, side, state, selected, onPick }: {
+  boot: Bootstrap; side: Side; state: NonNullable<ReturnType<typeof useLiveMatch>['state']>; selected?: string | null; onPick: (id: string | null) => void;
+}) {
+  const [showBench, setShowBench] = useState(false);
+  const team = teamOf(boot, side);
+  const color = teamColor(boot, side);
+  const lineup = state.sets[state.sets.length - 1]?.lineups[side];
+  const courtIds = lineup ? SLOTS.map((s) => lineup.slots[s]).filter((x): x is string => !!x) : [];
+  const liberoIds = lineup?.liberos ?? [];
+  const byId = new Map(team.roster.map((p) => [p.playerId, p]));
+  const primary = lineup
+    ? [...courtIds, ...liberoIds].map((id) => byId.get(id)).filter((p): p is RosterPlayer => !!p)
+    : team.roster;
+  const bench = lineup ? team.roster.filter((p) => !courtIds.includes(p.playerId) && !liberoIds.includes(p.playerId)) : [];
+
+  const btn = (p: RosterPlayer, isBench = false) => (
+    <button key={p.playerId} className={`big-btn player-btn ${isBench ? 'bench' : ''} ${selected === p.playerId ? 'selected' : ''}`}
+      style={{ ['--team' as string]: color }} onClick={() => onPick(p.playerId)} aria-label={`${p.jerseyNumber} ${p.firstName} ${p.lastName}`}>
+      <span className="num">{p.jerseyNumber}</span>
+      <span className="who"><b>{p.lastName}</b><span className="sub">{p.firstName} · {POSITION_ABBR[p.position]}</span></span>
+    </button>
+  );
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {team.roster.length === 0 && <div className="faint" style={{ fontSize: 14 }}>Este equipo no tiene plantilla: registra sus acciones como «Equipo».</div>}
+      <div className="big-grid">
+        {primary.map((p) => btn(p))}
+        <button className={`big-btn ${selected === null ? 'selected' : ''}`} onClick={() => onPick(null)} style={{ borderStyle: 'dashed' }}>
+          EQUIPO<span className="sub">sin jugador</span>
+        </button>
+      </div>
+      {bench.length > 0 && (
+        <>
+          <button className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => setShowBench((x) => !x)}>{showBench ? 'Ocultar banco' : `Banco (${bench.length})`}</button>
+          {showBench && <div className="big-grid">{bench.map((p) => btn(p, true))}</div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ZonePicker({ value, onChange }: { value?: number | null; onChange: (z: number | null) => void }) {
+  // Seen from behind the attacking team's baseline: front row 4-3-2 (net on top), back row 5-6-1.
+  return (
+    <div className="zone-pick">
+      <div className="net" />
+      {[4, 3, 2, 5, 6, 1].map((z) => (
+        <button key={z} className={value === z ? 'on' : ''} onClick={() => onChange(value === z ? null : z)} aria-pressed={value === z}>{z}</button>
+      ))}
+    </div>
+  );
+}
+
+function Extras({ skill, keys, value, onChange }: { skill: SkillDef; keys: ExtraKey[]; value: ActionExtras; onChange: (v: ActionExtras) => void }) {
+  const set = (k: keyof ActionExtras, v: unknown) => onChange({ ...value, [k]: v });
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="scout-col-title">4 · Detalles (opcional)</div>
+      {keys.includes('type') && skill.types && (
+        <div><div className="dim" style={{ marginBottom: 6 }}>{EXTRA_LABEL.type}</div>
+          <div className="chips">{skill.types.map((t) => <button key={t.code} className={`chip ${value.type === t.code ? 'on' : ''}`} onClick={() => set('type', value.type === t.code ? null : t.code)}>{t.label}</button>)}</div>
+        </div>
+      )}
+      {(keys.includes('startZone') || keys.includes('endZone')) && (
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+          {keys.includes('startZone') && <div><div className="dim" style={{ marginBottom: 6 }}>{EXTRA_LABEL.startZone}</div><ZonePicker value={value.startZone} onChange={(z) => set('startZone', z)} /></div>}
+          {keys.includes('endZone') && <div><div className="dim" style={{ marginBottom: 6 }}>{EXTRA_LABEL.endZone}</div><ZonePicker value={value.endZone} onChange={(z) => set('endZone', z)} /></div>}
+        </div>
+      )}
+      {value.startZone && value.endZone && <div className="dim">Dirección: zona {value.startZone} → zona {value.endZone}</div>}
+      {keys.includes('blockers') && (
+        <div><div className="dim" style={{ marginBottom: 6 }}>{EXTRA_LABEL.blockers}</div>
+          <div className="chips">{[0, 1, 2, 3].map((n) => <button key={n} className={`chip ${value.blockers === n ? 'on' : ''}`} onClick={() => set('blockers', value.blockers === n ? null : n)}>{n}</button>)}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SettingsSheet({ settings, onChange, onClose, boot, presence }: { settings: Settings; onChange: (s: Settings) => void; onClose: () => void; boot: Bootstrap; presence: number }) {
+  return (
+    <div className="sheet" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-label="Ajustes del controlador">
+        <h2>Ajustes de registro</h2>
+        <p className="faint" style={{ margin: 0, fontSize: 13 }}>{boot.match.homeName} – {boot.match.awayName} · {presence} dispositivo{presence === 1 ? '' : 's'} conectado{presence === 1 ? '' : 's'}</p>
+        <label className="toggle-row"><span>Pedir confirmación («Registrar acción»)</span>
+          <input type="checkbox" checked={settings.confirm} onChange={(e) => onChange({ ...settings, confirm: e.target.checked })} /></label>
+        <h3 style={{ marginTop: 8 }}>Detalles opcionales a pedir</h3>
+        {(Object.keys(EXTRA_LABEL) as ExtraKey[]).map((k) => (
+          <label key={k} className="toggle-row"><span>{EXTRA_LABEL[k]}</span>
+            <input type="checkbox" checked={settings.ask[k]} onChange={(e) => onChange({ ...settings, ask: { ...settings.ask, [k]: e.target.checked } })} /></label>
+        ))}
+        <p className="faint" style={{ margin: 0, fontSize: 13 }}>La rotación se calcula automáticamente a partir de la alineación y del marcador.</p>
+        <button className="register-btn" style={{ minHeight: 60, fontSize: 18 }} onClick={onClose}>Listo</button>
+      </div>
+    </div>
+  );
+}

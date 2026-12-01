@@ -1,0 +1,61 @@
+# Scouting en vivo multidispositivo
+
+## Cómo se usa en el partido
+
+1. **Ordenador** → *Matches* → *New match* → se abre la pantalla en vivo.
+2. Pulsa **Conectar dispositivos**: aparece un **QR** y un **código de 6 cifras** (válido 24 h).
+3. **Móvil / iPad**: escanea el QR con la cámara (entra directamente) o abre `http://<IP-del-ordenador>:4000/join`
+   y teclea el código en el teclado numérico grande. No hace falta cuenta.
+4. Cualquier dispositivo inicia el set («¿Quién saca primero?»), usando las alineaciones guardadas.
+5. Registro: **Jugador → Acción → Resultado → (detalles opcionales) → REGISTRAR ACCIÓN**.
+   Tras registrar vuelve al instante a la selección de jugador. En iPad horizontal / pantallas anchas los
+   tres pasos se ven a la vez (3 toques + registrar).
+6. El ordenador muestra marcador, rotaciones, saque, estadísticas por jugador y equipo y el feed de rallies,
+   con **Corregir** y **Anular** por acción. *Cerrar sesión compartida* desconecta todos los móviles.
+
+Ajustes del controlador (⚙): pedir o no confirmación; qué detalles pedir (zona de origen, zona de destino,
+tipo, bloqueadores). Todos desactivados por defecto para máxima velocidad. La dirección se deriva de
+origen → destino; la rotación se calcula sola a partir de la alineación y del marcador.
+
+## Arquitectura
+
+```
+Móvil/iPad/PC ── record() ──► IndexedDB (outbox) ──► POST /api/live/:id/ops ──► match_ops (PostgreSQL)
+      ▲                                              ◄── acks {id, serverSeq}          │ trigger NOTIFY
+      └──────────── WebSocket /api/live/:id/ws ◄──────── LiveHub (LISTEN match_ops) ◄──┘
+```
+
+- **Evento**: id UUID (del dispositivo), matchId, deviceId, deviceSeq, createdAt, serverSeq, payload
+  (`set.start`, `action` {side, playerId, skill, evaluation, extras}, `point`, `substitution`, `void`, `amend`).
+  El rally al que pertenece una acción se deriva al reproducir el log (`rallyId` en el estado).
+- **Sin duplicados**: inserción idempotente (`ON CONFLICT DO NOTHING` sobre id y sobre deviceId+deviceSeq).
+  Reenviar un evento devuelve el mismo `serverSeq`.
+- **Confirmación de recepción**: cada lote devuelve `acks`; hasta entonces el evento queda «pendiente» en
+  IndexedDB y se reintenta con backoff exponencial.
+- **Estados visibles**: Conectado · Sincronizando · Pendiente (n) · Sin conexión (n pendientes) · Acceso cerrado.
+- **Tiempo real sin huecos**: el trigger anuncia el `server_seq` exacto de cada fila confirmada; al reconectar,
+  el cliente pide lo posterior a su último `serverSeq` más los últimos 30 s.
+- **Marcador siempre coherente**: nadie escribe el marcador; todos los dispositivos ejecutan el mismo
+  reductor (`packages/domain/src/match.ts`) sobre el mismo log.
+- **Dos dispositivos, la misma jugada**: ace + error de recepción o ataque bloqueado + punto de bloqueo
+  («espejo») se unen en un solo rally y un solo punto. Si dos dispositivos registran exactamente la misma
+  acción en pocos segundos se guardan ambas y se marca un **aviso de posible duplicado** en el ordenador
+  (no se borra nada automáticamente).
+- **Seguridad**: el token de dispositivo vale solo para ese partido y deja de valer al cerrar la sesión o
+  quitar el dispositivo. El QR lleva un secreto largo; el código tecleado tiene límite de intentos por IP.
+
+## Por qué no Supabase / Next.js
+
+Se recomendaban como opción. Se mantuvo la arquitectura ya construida (Fastify + PostgreSQL + React) porque
+cubre lo mismo — PostgreSQL `LISTEN/NOTIFY` hace de canal realtime y WebSocket lo distribuye — y además
+**funciona sin internet en el pabellón**: un ordenador ejecuta el servidor y los móviles se conectan por la
+Wi-Fi local. Con un servicio en la nube, una caída de internet en el pabellón detendría la sincronización.
+
+## Limitaciones conocidas
+- Si el móvil está sin conexión, puede seguir registrando y los datos no se pierden, pero **recargar la página
+  sin conexión** no funcionará hasta añadir un service worker (fase 6).
+- En `http://` por IP local los navegadores no permiten algunas APIs (p. ej. cámara dentro de la web); por eso
+  el QR se escanea con la cámara del sistema, que abre el enlace.
+- Las pantallas en vivo están en español; el resto de la app sigue en inglés (pendiente: i18n completo).
+- Las proyecciones a tablas (`rallies`, `actions`) para análisis históricos llegan en la fase 3; hoy las
+  estadísticas se calculan en vivo desde el log.

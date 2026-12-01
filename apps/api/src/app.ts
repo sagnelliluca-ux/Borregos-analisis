@@ -1,6 +1,9 @@
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import jwt from '@fastify/jwt';
+import websocket from '@fastify/websocket';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
 import type pg from 'pg';
 import authPlugin, { SESSION_COOKIE } from './lib/auth.js';
 import { registerErrorHandler } from './lib/errors.js';
@@ -10,6 +13,9 @@ import seasonRoutes from './routes/seasons.js';
 import teamRoutes from './routes/teams.js';
 import playerRoutes from './routes/players.js';
 import dashboardRoutes from './routes/dashboard.js';
+import matchRoutes from './routes/matches.js';
+import liveRoutes from './routes/live.js';
+import { LiveHub } from './lib/hub.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -23,6 +29,10 @@ export interface AppOptions {
   jwtSecret: string;
   secureCookies?: boolean;
   logger?: boolean;
+  /** Connection string for the realtime LISTEN connection. Without it, live push is disabled. */
+  databaseUrl?: string;
+  /** Built web app to serve from the same origin (one process/port for the whole venue setup). */
+  webDist?: string;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -34,6 +44,11 @@ export async function buildApp(opts: AppOptions) {
   await app.register(cookie);
   await app.register(jwt, { secret: opts.jwtSecret, cookie: { cookieName: SESSION_COOKIE, signed: false } });
   await app.register(authPlugin);
+  await app.register(websocket, { options: { maxPayload: 1_000_000 } });
+
+  const hub = new LiveHub(opts.db, opts.databaseUrl ?? null, app.log);
+  await hub.start();
+  app.addHook('onClose', async () => { await hub.stop(); });
 
   // CSRF defence in depth (cookie is also SameSite=Strict): state-changing requests must be JSON,
   // which a cross-site HTML form cannot send without a CORS preflight.
@@ -58,7 +73,20 @@ export async function buildApp(opts: AppOptions) {
     await secured.register(teamRoutes, { prefix: '/teams' });
     await secured.register(playerRoutes, { prefix: '/players' });
     await secured.register(dashboardRoutes, { prefix: '/dashboard' });
+    await secured.register(matchRoutes, { prefix: '/matches' });
   }, { prefix: '/api' });
+  // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
+  await app.register(liveRoutes, { prefix: '/api/live', hub });
+
+  if (opts.webDist && existsSync(opts.webDist)) {
+    await app.register(fastifyStatic, { root: opts.webDist, wildcard: true });
+    // Single-page app: any non-API GET that is not a file returns index.html.
+    app.setNotFoundHandler((req, reply) => {
+      const isAsset = /\.[a-z0-9]+$/i.test(req.url.split('?')[0]!);
+      if (req.method === 'GET' && !req.url.startsWith('/api/') && !isAsset) return reply.type('text/html').sendFile('index.html');
+      return reply.status(404).send({ error: 'Not found' });
+    });
+  }
 
   return app;
 }

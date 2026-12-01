@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from './lib/api';
 import { AuthProvider, useAuth } from './lib/auth';
@@ -13,6 +13,10 @@ import { TeamDetailPage } from './pages/TeamDetailPage';
 import { PlayersPage } from './pages/PlayersPage';
 import { PlayerDetailPage } from './pages/PlayerDetailPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { MatchesPage } from './pages/MatchesPage';
+import { LiveMatchPage } from './pages/LiveMatchPage';
+import { JoinPage } from './pages/JoinPage';
+import { ScoutController } from './pages/ScoutController';
 import './styles.css';
 
 const queryClient = new QueryClient({
@@ -27,6 +31,10 @@ const queryClient = new QueryClient({
 
 function Root() {
   const { user, loading } = useAuth();
+  const location = useLocation();
+  // Phones and tablets join a match with a code/QR and need no account.
+  if (location.pathname.startsWith('/join')) return <Routes><Route path="/join" element={<JoinPage />} /></Routes>;
+  if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /></Routes>;
   if (loading) return null;
   if (!user) return <AuthPage />;
   return (
@@ -39,6 +47,8 @@ function Root() {
           <Route path="players" element={<PlayersPage />} />
           <Route path="players/:id" element={<PlayerDetailPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="matches" element={<MatchesPage />} />
+          <Route path="matches/:id/live" element={<LiveMatchPage />} />
           <Route path="*" element={<div className="page"><h1>Not found</h1><Link to="/" style={{ color: 'var(--accent)' }}>Back to dashboard</Link></div>} />
         </Route>
       </Routes>
