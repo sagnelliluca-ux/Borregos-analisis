@@ -155,6 +155,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
           </button>
         ))}
       </div>
+      <Link className="gear" to={`/scout/${matchId}/video`} aria-label="Video del partido" title="Video del partido"><Icon name="video" size={18} /></Link>
       <button className="gear" onClick={() => setMenu(true)} aria-label="Ajustes"><Icon name="sliders" size={18} /></button>
     </div>
   );

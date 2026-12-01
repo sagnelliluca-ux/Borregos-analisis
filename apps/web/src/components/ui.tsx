@@ -165,6 +165,9 @@ const PATHS = {
   sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6',
   pulse: 'M3 12h4l3-7 4 14 3-7h4',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  video: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h10a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H5a1.5 1.5 0 0 1-1.5-1.5zM16.5 10l4-2.5v9l-4-2.5',
+  library: 'M4 4.5h4v15H4zM10 4.5h4v15h-4zM16 5.2l3.8-1 3.2 14.6-3.8 1z',
+  record: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 } as const;
 export type IconName = keyof typeof PATHS;
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {

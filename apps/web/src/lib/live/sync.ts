@@ -1,6 +1,7 @@
 import type { MatchOp, OpPayload } from '@volleyscope/domain';
 import { deviceId as getDeviceId, deviceKind, defaultDeviceLabel, uuid } from './device';
 import { localStore, type StoredOp } from './store';
+import { serverNow, syncClock } from '../clock';
 
 export type SyncStatus = 'connecting' | 'connected' | 'syncing' | 'pending' | 'offline' | 'revoked';
 
@@ -55,6 +56,7 @@ export class LiveSync {
     for (const o of await localStore.opsFor(this.matchId)) this.ops.set(o.id, o);
     this.loaded = true;
     this.emit();
+    void syncClock();
     window.addEventListener('online', this.onOnline);
     window.addEventListener('offline', this.onOffline);
     this.connect();
@@ -82,7 +84,8 @@ export class LiveSync {
   async record(payload: OpPayload): Promise<string> {
     const op: StoredOp = {
       id: uuid(), deviceId: this.deviceId, deviceSeq: await localStore.nextSeq(this.deviceId),
-      createdAt: new Date().toISOString(), serverSeq: null, payload, matchId: this.matchId, status: 'pending',
+      // Stamped in server time so events from every device share one timeline with the video.
+      createdAt: new Date(serverNow()).toISOString(), serverSeq: null, payload, matchId: this.matchId, status: 'pending',
     };
     await localStore.put(op);
     this.ops.set(op.id, op);

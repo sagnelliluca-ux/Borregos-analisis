@@ -7,6 +7,7 @@ import { useAuth } from '../lib/auth';
 import type { Membership, Player } from '../lib/types';
 import { ErrorAlert, Jersey, Modal, PositionBadge, StatTile } from '../components/ui';
 import { PlayerForm, type PlayerInput } from '../components/forms';
+import { PlayerVideoSection } from '../components/video/PlayerVideo';
 
 function age(birth: string | null): number | null {
   if (!birth) return null;
@@ -70,6 +71,7 @@ export function PlayerDetailPage() {
           </table>
         )}
       </div>
+      <PlayerVideoSection playerId={p.id} />
       {p.notes && <div className="panel"><div className="panel-head"><h2>Notas</h2></div><div className="panel-body" style={{ whiteSpace: 'pre-wrap' }}>{p.notes}</div></div>}
       {editing && (
         <Modal title="Editar jugador" onClose={() => setEditing(false)}>

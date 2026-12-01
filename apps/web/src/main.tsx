@@ -21,6 +21,9 @@ import { LiveMatchPage } from './pages/LiveMatchPage';
 import { JoinPage } from './pages/JoinPage';
 import { ScoutController } from './pages/ScoutController';
 import { SystemPage } from './pages/SystemPage';
+import { AnalysisPage } from './pages/AnalysisPage';
+import { VideoLibraryPage } from './pages/VideoLibraryPage';
+import { DeviceVideoPage } from './pages/DeviceVideoPage';
 import './styles.css';
 
 applyTheme();
@@ -40,7 +43,7 @@ function Root() {
   const location = useLocation();
   // Phones and tablets join a match with a code/QR and need no account.
   if (location.pathname.startsWith('/join')) return <Routes><Route path="/join" element={<JoinPage />} /></Routes>;
-  if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /></Routes>;
+  if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /><Route path="/scout/:matchId/video" element={<DeviceVideoPage />} /></Routes>;
   if (loading) return <Splash />;
   if (!user) return <AuthPage />;
   return (
@@ -54,6 +57,8 @@ function Root() {
           <Route path="players/:id" element={<PlayerDetailPage />} />
           <Route path="matches" element={<MatchesPage />} />
           <Route path="matches/:id/live" element={<LiveMatchPage />} />
+          <Route path="analysis" element={<AnalysisPage />} />
+          <Route path="videos" element={<VideoLibraryPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="system" element={<SystemPage />} />
           <Route path="*" element={<div className="page"><h1>Página no encontrada</h1><Link className="link" to="/">Volver al inicio</Link></div>} />
