@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { BallMark } from '../components/ui';
+import { BrandLogo } from '../components/ui';
+import { BRAND } from '../lib/brand';
 import { defaultDeviceLabel, deviceId, deviceKind, saveDeviceLabel, saveDeviceToken } from '../lib/live/device';
 
 /**
@@ -15,6 +16,7 @@ export function JoinPage() {
   const [label, setLabel] = useState(defaultDeviceLabel);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shake, setShake] = useState(false);
   const autoTried = useRef(false);
 
   async function join(c: string, secret?: string | null) {
@@ -33,6 +35,9 @@ export function JoinPage() {
     } catch (e) {
       setError(e instanceof TypeError ? 'Sin conexión con el servidor. Comprueba que estás en la misma red Wi-Fi.' : (e as Error).message);
       setCode('');
+      setShake(true);
+      navigator.vibrate?.([30, 40, 30]);
+      setTimeout(() => setShake(false), 450);
     } finally {
       setBusy(false);
     }
@@ -58,19 +63,22 @@ export function JoinPage() {
   return (
     <div className="scout">
       <div className="scout-center">
-        <div className="brand" style={{ justifyContent: 'center', padding: 0 }}><BallMark /> VolleyScope</div>
-        <h1>Conectar al partido</h1>
-        <p className="dim" style={{ margin: 0 }}>Escanea el código QR de la pantalla principal o introduce el código de 6 cifras.</p>
-        <div className="code-slots" aria-label="Código">
+        <div style={{ display: 'flex', justifyContent: 'center' }}><BrandLogo height={56} /></div>
+        <div>
+          <div className="eyebrow">{BRAND.product}</div>
+          <h1 className="large-title">Conectar al partido</h1>
+          <p className="subtitle" style={{ margin: '8px 0 0' }}>Escanea el QR del ordenador o introduce el código de 6 cifras.</p>
+        </div>
+        <div className={`code-slots ${shake ? 'shake' : ''}`} aria-label="Código">
           {Array.from({ length: 6 }, (_, i) => <span key={i} className={code[i] ? 'filled' : ''}>{code[i] ?? ''}</span>)}
         </div>
         {error && <div className="alert alert-error" role="alert">{error}</div>}
-        {busy && <div className="dim">Conectando…</div>}
+        <div className="dim" style={{ minHeight: 20, fontSize: 14 }}>{busy ? 'Conectando…' : ''}</div>
         <div className="keypad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <button key={d} onClick={() => press(d)} disabled={busy}>{d}</button>)}
-          <button onClick={() => setCode('')} disabled={busy} aria-label="Borrar todo" style={{ fontSize: 16 }}>Borrar</button>
+          <button className="text" onClick={() => setCode('')} disabled={busy} aria-label="Borrar todo">Borrar</button>
           <button onClick={() => press('0')} disabled={busy}>0</button>
-          <button onClick={() => setCode((c) => c.slice(0, -1))} disabled={busy} aria-label="Borrar último">⌫</button>
+          <button className="text" onClick={() => setCode((c) => c.slice(0, -1))} disabled={busy} aria-label="Borrar último" style={{ fontSize: 22 }}>⌫</button>
         </div>
         <button className="chip" style={{ alignSelf: 'center' }} onClick={() => {
           const v = window.prompt('Nombre de este dispositivo', label)?.trim();

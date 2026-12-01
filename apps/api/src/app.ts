@@ -1,9 +1,11 @@
+import './lib/zod-es.js';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import jwt from '@fastify/jwt';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type pg from 'pg';
 import authPlugin, { SESSION_COOKIE } from './lib/auth.js';
 import { registerErrorHandler } from './lib/errors.js';
@@ -33,6 +35,8 @@ export interface AppOptions {
   databaseUrl?: string;
   /** Built web app to serve from the same origin (one process/port for the whole venue setup). */
   webDist?: string;
+  /** Source folder of brand assets (used in development, before a build copies them). */
+  brandDir?: string;
 }
 
 export async function buildApp(opts: AppOptions) {
@@ -55,9 +59,21 @@ export async function buildApp(opts: AppOptions) {
   app.addHook('preHandler', async (req, reply) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.body !== undefined) {
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
-        return reply.status(415).send({ error: 'JSON body required' });
+        return reply.status(415).send({ error: 'Se requiere un cuerpo JSON' });
       }
     }
+  });
+
+  /**
+   * Which official logo files exist in /brand/ (see apps/web/public/brand/README.md).
+   * Lets the client show the logo without probing URLs that may 404.
+   */
+  app.get('/api/brand', async () => {
+    const dirs = [opts.webDist && path.join(opts.webDist, 'brand'), opts.brandDir].filter((d): d is string => !!d);
+    const find = (names: string[]) => names.find((n) => dirs.some((d) => existsSync(path.join(d, n))));
+    const main = find(['logo.svg', 'logo.png']);
+    const onDark = find(['logo-on-dark.svg', 'logo-on-dark.png']);
+    return { main: main ? `/brand/${main}` : null, onDark: onDark ? `/brand/${onDark}` : null };
   });
 
   app.get('/api/health', async () => {

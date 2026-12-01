@@ -14,7 +14,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/auth/')) window.dispatchEvent(new Event('vs:unauthorized'));
-    throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data?.details);
+    throw new ApiError(res.status, data?.error ?? `La solicitud falló (${res.status})`, data?.details);
   }
   return data as T;
 }
@@ -38,9 +38,9 @@ export function qs(params: Record<string, string | undefined | null | false>): s
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (Array.isArray(e.details) && e.details.length && e.details[0]?.path !== undefined) {
-      return `${e.message}: ${e.details.map((d: any) => `${d.path || 'value'} — ${d.message}`).join('; ')}`;
+      return `${e.message}: ${e.details.map((d: any) => d.message).join(' · ')}`;
     }
     return e.message;
   }
-  return e instanceof Error ? e.message : 'Unexpected error';
+  return e instanceof TypeError ? 'Sin conexión con el servidor' : e instanceof Error ? e.message : 'Error inesperado';
 }

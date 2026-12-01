@@ -31,20 +31,20 @@ export default fp(async function authPlugin(app: FastifyInstance) {
     try {
       payload = await req.jwtVerify<{ sub: string }>({ onlyCookie: true });
     } catch {
-      throw new HttpError(401, 'Not authenticated');
+      throw new HttpError(401, 'Sesión no iniciada');
     }
     const { rows } = await app.db.query(
       `SELECT id, org_id AS "orgId", email, display_name AS "displayName", role FROM users WHERE id = $1`,
       [payload.sub],
     );
-    if (!rows[0]) throw new HttpError(401, 'Not authenticated');
+    if (!rows[0]) throw new HttpError(401, 'Sesión no iniciada');
     req.user_ = rows[0];
   });
 });
 
 export function requireEditor(req: FastifyRequest) {
-  if (!canEdit(req.user_.role)) throw new HttpError(403, 'Your role does not allow editing');
+  if (!canEdit(req.user_.role)) throw new HttpError(403, 'Tu rol no permite editar');
 }
 export function requireAdmin(req: FastifyRequest) {
-  if (req.user_.role !== 'admin') throw new HttpError(403, 'Administrator role required');
+  if (req.user_.role !== 'admin') throw new HttpError(403, 'Se requiere rol de administrador');
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
-import { POSITIONS, POSITION_LABEL } from '@volleyscope/domain';
+import { POSITIONS } from '@volleyscope/domain';
+import { POSITION_ES } from '../lib/i18n';
 import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
@@ -32,29 +33,29 @@ export function PlayersPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>Players</h1><div className="dim">All players in your organization, own and opponents</div></div>
+        <div><div className="eyebrow">Gestión</div><h1 className="large-title">Jugadores</h1><p className="subtitle">Jugadores de Borregos y de los rivales.</p></div>
         <div className="spacer" />
-        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>New player</button>}
+        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo jugador</button>}
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <input className="input" style={{ maxWidth: 260 }} placeholder="Search by name…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search players" />
-        <select className="input" style={{ maxWidth: 200 }} value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Filter by position">
-          <option value="">All positions</option>
-          {POSITIONS.map((p) => <option key={p} value={p}>{POSITION_LABEL[p]}</option>)}
+        <input className="input" style={{ maxWidth: 260 }} placeholder="Buscar por nombre…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar jugadores" />
+        <select className="input" style={{ maxWidth: 200 }} value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Filtrar por posición">
+          <option value="">Todas las posiciones</option>
+          {POSITIONS.map((p) => <option key={p} value={p}>{POSITION_ES[p]}</option>)}
         </select>
-        <label className="check"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Include archived</label>
+        <label className="check"><input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} /> Incluir archivados</label>
       </div>
       <ErrorAlert error={error} />
       <div className="panel">
-        {isLoading ? <div className="empty">Loading…</div> : !data?.players.length ? <div className="empty">No players found.</div> : (
+        {isLoading ? <div className="panel-body"><div className="skeleton" style={{ height: 200 }} /></div> : !data?.players.length ? <div className="empty"><b>Sin resultados</b>Prueba con otro nombre o posición.</div> : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Name</th><th>Position</th><th className="right">Height</th><th>Hand</th><th>Teams{season ? ` (${season.name})` : ''}</th></tr></thead>
+              <thead><tr><th>Nombre</th><th>Posición</th><th className="right">Estatura</th><th>Mano</th><th>Equipos{season ? ` (${season.name})` : ''}</th></tr></thead>
               <tbody>
                 {data.players.map((p) => (
                   <tr key={p.id} className={p.archivedAt ? 'inactive' : ''}>
-                    <td><Link to={`/players/${p.id}`}><strong>{p.lastName}</strong> {p.firstName}</Link>{p.archivedAt && <span className="badge" style={{ marginLeft: 8 }}>Archived</span>}</td>
-                    <td><PositionBadge position={p.primaryPosition} /> <span className="dim">{POSITION_LABEL[p.primaryPosition]}</span></td>
+                    <td><Link to={`/players/${p.id}`}><strong>{p.lastName}</strong> {p.firstName}</Link>{p.archivedAt && <span className="badge" style={{ marginLeft: 8 }}>Archivado</span>}</td>
+                    <td><PositionBadge position={p.primaryPosition} /> <span className="dim">{POSITION_ES[p.primaryPosition]}</span></td>
                     <td className="right num">{p.heightCm ?? '—'}</td>
                     <td>{p.dominantHand ?? '—'}</td>
                     <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -72,8 +73,8 @@ export function PlayersPage() {
         )}
       </div>
       {creating && (
-        <Modal title="New player" onClose={() => setCreating(false)}>
-          <PlayerForm submitLabel="Create player" pending={create.isPending} error={create.error} onSubmit={(v) => create.mutate(v)} onCancel={() => setCreating(false)} />
+        <Modal title="Nuevo jugador" onClose={() => setCreating(false)}>
+          <PlayerForm submitLabel="Crear jugador" pending={create.isPending} error={create.error} onSubmit={(v) => create.mutate(v)} onCancel={() => setCreating(false)} />
         </Modal>
       )}
     </div>

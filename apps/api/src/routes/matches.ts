@@ -16,14 +16,15 @@ const createBody = z.object({
   bestOf: z.union([z.literal(1), z.literal(3), z.literal(5)]).default(5),
   setPoints: z.number().int().min(5).max(50).default(25),
   tiebreakPoints: z.number().int().min(5).max(50).default(15),
-}).refine((b) => b.homeTeamId !== b.awayTeamId, { message: 'Home and away team must differ', path: ['awayTeamId'] });
+}).refine((b) => b.homeTeamId !== b.awayTeamId, { message: 'Local y visitante deben ser equipos distintos', path: ['awayTeamId'] });
 const idParam = z.object({ id: z.string().uuid() });
 
 export const MATCH_COLS = `m.id, m.season_id AS "seasonId", m.home_team_id AS "homeTeamId", m.away_team_id AS "awayTeamId",
   m.scheduled_at AS "scheduledAt", m.venue, m.competition, m.best_of AS "bestOf", m.set_points AS "setPoints",
   m.tiebreak_points AS "tiebreakPoints", m.status, m.dictionary_id AS "dictionaryId",
   h.name AS "homeName", h.short_name AS "homeShort", h.color AS "homeColor",
-  a.name AS "awayName", a.short_name AS "awayShort", a.color AS "awayColor"`;
+  a.name AS "awayName", a.short_name AS "awayShort", a.color AS "awayColor",
+  h.is_own_team AS "homeOwn", a.is_own_team AS "awayOwn"`;
 export const MATCH_FROM = `matches m JOIN teams h ON h.id = m.home_team_id JOIN teams a ON a.id = m.away_team_id`;
 
 /** The org's default dictionary row, created from the built-in definition the first time it is needed. */
@@ -55,7 +56,7 @@ export default async function matchRoutes(app: FastifyInstance) {
     await assertTeam(app.db, b.homeTeamId, org);
     await assertTeam(app.db, b.awayTeamId, org);
     if (b.seasonId) await assertSeason(app.db, b.seasonId, org);
-    if (b.tiebreakPoints > b.setPoints) throw new HttpError(400, 'Tie-break target cannot exceed the set target');
+    if (b.tiebreakPoints > b.setPoints) throw new HttpError(400, 'Los puntos del set decisivo no pueden superar a los de un set normal');
     const dictionaryId = await ensureDefaultDictionary(app.db, org);
     const { rows } = await app.db.query(
       `INSERT INTO matches(org_id, season_id, home_team_id, away_team_id, scheduled_at, venue, competition,
@@ -71,7 +72,7 @@ export default async function matchRoutes(app: FastifyInstance) {
   app.get('/:id', async (req) => {
     const { id } = idParam.parse(req.params);
     const { rows } = await app.db.query(`SELECT ${MATCH_COLS} FROM ${MATCH_FROM} WHERE m.id=$1 AND m.org_id=$2`, [id, req.user_.orgId]);
-    if (!rows[0]) throw notFound('Match');
+    if (!rows[0]) throw notFound('Partido');
     return { match: rows[0] };
   });
 
@@ -80,9 +81,9 @@ export default async function matchRoutes(app: FastifyInstance) {
     requireEditor(req);
     const { id } = idParam.parse(req.params);
     const used = await app.db.query('SELECT 1 FROM match_ops WHERE match_id=$1 LIMIT 1', [id]);
-    if (used.rowCount) throw new HttpError(409, 'Match has recorded events and cannot be deleted');
+    if (used.rowCount) throw new HttpError(409, 'El partido tiene eventos registrados y no se puede eliminar');
     const r = await app.db.query('DELETE FROM matches WHERE id=$1 AND org_id=$2', [id, req.user_.orgId]);
-    if (!r.rowCount) throw notFound('Match');
+    if (!r.rowCount) throw notFound('Partido');
     return { ok: true };
   });
 }

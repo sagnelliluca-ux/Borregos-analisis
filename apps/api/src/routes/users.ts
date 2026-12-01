@@ -40,23 +40,23 @@ export default async function userRoutes(app: FastifyInstance) {
     const { id } = idParam.parse(req.params);
     const b = updateBody.parse(req.body);
     if (id === req.user_.id && b.role && b.role !== 'admin') {
-      throw new HttpError(400, 'You cannot remove your own administrator role');
+      throw new HttpError(400, 'No puedes quitarte tu propio rol de administrador');
     }
     const { rows } = await app.db.query(
       `UPDATE users SET role = COALESCE($3, role), display_name = COALESCE($4, display_name)
        WHERE id = $1 AND org_id = $2 RETURNING ${COLS}`,
       [id, req.user_.orgId, b.role ?? null, b.displayName ?? null],
     );
-    if (!rows[0]) throw notFound('User');
+    if (!rows[0]) throw notFound('Usuario');
     return { user: rows[0] };
   });
 
   app.delete('/:id', async (req) => {
     requireAdmin(req);
     const { id } = idParam.parse(req.params);
-    if (id === req.user_.id) throw new HttpError(400, 'You cannot delete your own account');
+    if (id === req.user_.id) throw new HttpError(400, 'No puedes eliminar tu propia cuenta');
     const r = await app.db.query('DELETE FROM users WHERE id = $1 AND org_id = $2', [id, req.user_.orgId]);
-    if (!r.rowCount) throw notFound('User');
+    if (!r.rowCount) throw notFound('Usuario');
     return { ok: true };
   });
 }

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { POSITIONS, POSITION_LABEL, type Position } from '@volleyscope/domain';
+import { POSITIONS, type Position } from '@volleyscope/domain';
+import { POSITION_ES } from '../lib/i18n';
 import type { Player, Team } from '../lib/types';
 import { ErrorAlert, Field } from './ui';
 
@@ -22,16 +23,16 @@ export function TeamForm({ initial, onSubmit, onCancel, submitLabel, pending, er
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <ErrorAlert error={error} />
       <div className="form-grid">
-        <Field label="Team name"><input className="input" required maxLength={80} value={v.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
-        <Field label="Short code (≤4)"><input className="input" required maxLength={4} value={v.shortName} onChange={(e) => set('shortName', e.target.value.toUpperCase())} /></Field>
-        <Field label="Club"><input className="input" maxLength={80} value={v.club ?? ''} onChange={(e) => set('club', e.target.value)} /></Field>
-        <Field label="Category"><input className="input" maxLength={60} placeholder="e.g. Women Serie A" value={v.category ?? ''} onChange={(e) => set('category', e.target.value)} /></Field>
-        <Field label="Colour"><input className="input" type="color" value={v.color} onChange={(e) => set('color', e.target.value)} /></Field>
+        <Field label="Nombre del equipo"><input className="input" required maxLength={80} value={v.name} onChange={(e) => set('name', e.target.value)} autoFocus /></Field>
+        <Field label="Abreviatura (máx. 4)"><input className="input" required maxLength={4} value={v.shortName} onChange={(e) => set('shortName', e.target.value.toUpperCase())} /></Field>
+        <Field label="Club / institución"><input className="input" maxLength={80} value={v.club ?? ''} onChange={(e) => set('club', e.target.value)} /></Field>
+        <Field label="Categoría"><input className="input" maxLength={60} placeholder="p. ej. Varonil Liga Mayor" value={v.category ?? ''} onChange={(e) => set('category', e.target.value)} /></Field>
+        <Field label="Color"><input className="input" type="color" value={v.color} onChange={(e) => set('color', e.target.value)} /></Field>
       </div>
-      <label className="check"><input type="checkbox" checked={v.isOwnTeam} onChange={(e) => set('isOwnTeam', e.target.checked)} /> This is one of our own teams (not an opponent)</label>
+      <label className="check"><input type="checkbox" checked={v.isOwnTeam} onChange={(e) => set('isOwnTeam', e.target.checked)} /> Es un equipo de Borregos (no un rival)</label>
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? 'Saving…' : submitLabel}</button>
+        <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
+        <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? 'Guardando…' : submitLabel}</button>
       </div>
     </form>
   );
@@ -61,25 +62,25 @@ export function PlayerForm({ initial, onSubmit, onCancel, submitLabel, pending, 
     <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <ErrorAlert error={error} />
       <div className="form-grid">
-        <Field label="First name"><input className="input" required maxLength={60} value={v.firstName} onChange={(e) => set('firstName', e.target.value)} autoFocus /></Field>
-        <Field label="Last name"><input className="input" required maxLength={60} value={v.lastName} onChange={(e) => set('lastName', e.target.value)} /></Field>
-        <Field label="Primary position">
+        <Field label="Nombre"><input className="input" required maxLength={60} value={v.firstName} onChange={(e) => set('firstName', e.target.value)} autoFocus /></Field>
+        <Field label="Apellidos"><input className="input" required maxLength={60} value={v.lastName} onChange={(e) => set('lastName', e.target.value)} /></Field>
+        <Field label="Posición principal">
           <select className="input" value={v.primaryPosition} onChange={(e) => set('primaryPosition', e.target.value)}>
-            {POSITIONS.map((p) => <option key={p} value={p}>{POSITION_LABEL[p]}</option>)}
+            {POSITIONS.map((p) => <option key={p} value={p}>{POSITION_ES[p]}</option>)}
           </select>
         </Field>
-        <Field label="Height (cm)"><input className="input" type="number" min={120} max={250} value={v.heightCm} onChange={(e) => set('heightCm', e.target.value)} /></Field>
-        <Field label="Dominant hand">
+        <Field label="Estatura (cm)"><input className="input" type="number" min={120} max={250} value={v.heightCm} onChange={(e) => set('heightCm', e.target.value)} /></Field>
+        <Field label="Mano dominante">
           <select className="input" value={v.dominantHand} onChange={(e) => set('dominantHand', e.target.value)}>
-            <option value="">—</option><option value="R">Right</option><option value="L">Left</option>
+            <option value="">—</option><option value="R">Derecha</option><option value="L">Izquierda</option>
           </select>
         </Field>
-        <Field label="Birth date"><input className="input" type="date" value={v.birthDate} onChange={(e) => set('birthDate', e.target.value)} /></Field>
+        <Field label="Fecha de nacimiento"><input className="input" type="date" value={v.birthDate} onChange={(e) => set('birthDate', e.target.value)} /></Field>
       </div>
-      <Field label="Notes"><textarea className="input" maxLength={2000} value={v.notes} onChange={(e) => set('notes', e.target.value)} /></Field>
+      <Field label="Notas"><textarea className="input" maxLength={2000} value={v.notes} onChange={(e) => set('notes', e.target.value)} /></Field>
       <div className="form-actions">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
-        <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? 'Saving…' : submitLabel}</button>
+        <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
+        <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? 'Guardando…' : submitLabel}</button>
       </div>
     </form>
   );

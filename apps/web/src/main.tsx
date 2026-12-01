@@ -2,9 +2,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import '@fontsource-variable/inter';
 import { ApiError } from './lib/api';
 import { AuthProvider, useAuth } from './lib/auth';
 import { SeasonProvider } from './lib/season';
+import { applyTheme } from './lib/theme';
+import { Splash } from './components/ui';
 import { AuthPage } from './pages/AuthPage';
 import { Layout } from './pages/Layout';
 import { DashboardPage } from './pages/DashboardPage';
@@ -18,6 +21,8 @@ import { LiveMatchPage } from './pages/LiveMatchPage';
 import { JoinPage } from './pages/JoinPage';
 import { ScoutController } from './pages/ScoutController';
 import './styles.css';
+
+applyTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,7 +40,7 @@ function Root() {
   // Phones and tablets join a match with a code/QR and need no account.
   if (location.pathname.startsWith('/join')) return <Routes><Route path="/join" element={<JoinPage />} /></Routes>;
   if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /></Routes>;
-  if (loading) return null;
+  if (loading) return <Splash />;
   if (!user) return <AuthPage />;
   return (
     <SeasonProvider>
@@ -46,10 +51,10 @@ function Root() {
           <Route path="teams/:id" element={<TeamDetailPage />} />
           <Route path="players" element={<PlayersPage />} />
           <Route path="players/:id" element={<PlayerDetailPage />} />
-          <Route path="settings" element={<SettingsPage />} />
           <Route path="matches" element={<MatchesPage />} />
           <Route path="matches/:id/live" element={<LiveMatchPage />} />
-          <Route path="*" element={<div className="page"><h1>Not found</h1><Link to="/" style={{ color: 'var(--accent)' }}>Back to dashboard</Link></div>} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<div className="page"><h1>Página no encontrada</h1><Link className="link" to="/">Volver al inicio</Link></div>} />
         </Route>
       </Routes>
     </SeasonProvider>

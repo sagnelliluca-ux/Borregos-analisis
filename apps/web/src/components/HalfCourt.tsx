@@ -15,14 +15,15 @@ const M = 0.8; // free-zone margin rendered around the court
 
 export function HalfCourt({ children, label }: { children?: ReactNode; label?: string }) {
   return (
-    <svg viewBox={`${-M} ${-M} ${9 + 2 * M} ${9 + 2 * M}`} role="img" aria-label={label ?? 'Volleyball half court'}>
-      <rect x={-M} y={-M} width={9 + 2 * M} height={9 + 2 * M} fill="var(--court-free)" rx="0.2" />
-      <rect x="0" y="0" width="9" height="9" fill="var(--court)" stroke="var(--court-line)" strokeWidth="0.05" />
+    <svg viewBox={`${-M} ${-M} ${9 + 2 * M} ${9 + 2 * M}`} role="img" aria-label={label ?? 'Media pista de voleibol'}>
+      <rect x={-M} y={-M} width={9 + 2 * M} height={9 + 2 * M} fill="var(--court-free)" />
+      <defs><linearGradient id="court-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--court)" /><stop offset="1" stopColor="var(--court-2)" /></linearGradient></defs>
+      <rect x="0" y="0" width="9" height="9" fill="url(#court-fill)" stroke="var(--court-line)" strokeWidth="0.05" />
       {/* attack line, 3 m from the net */}
       <line x1="0" y1="3" x2="9" y2="3" stroke="var(--court-line)" strokeWidth="0.05" />
       {/* net */}
       <line x1={-0.5} y1="0" x2="9.5" y2="0" stroke="#fff" strokeWidth="0.14" />
-      <text x="4.5" y={-0.3} textAnchor="middle" fontSize="0.32" fill="#dbe7ef" letterSpacing="0.1">NET</text>
+      <g transform="translate(4.5 -0.3) scale(0.01)"><text textAnchor="middle" fontSize="30" fontWeight="600" fill="#dbe7ef" style={{ letterSpacing: '0.3em' }}>RED</text></g>
       {/* zone guides */}
       {[3, 6].map((x) => (
         <line key={x} x1={x} y1="0" x2={x} y2="9" stroke="var(--court-line)" strokeOpacity="0.15" strokeWidth="0.03" strokeDasharray="0.15 0.15" />

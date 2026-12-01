@@ -164,8 +164,8 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
   for (const op of ops) {
     if (op.payload.type !== 'void') continue;
     const target = byId.get(op.payload.targetId);
-    if (!target) state.rejected.push({ opId: op.id, message: 'Undo refers to an unknown event' });
-    else if (target.payload.type === 'void') state.rejected.push({ opId: op.id, message: 'An undo cannot be undone' });
+    if (!target) state.rejected.push({ opId: op.id, message: 'La anulación hace referencia a un evento desconocido' });
+    else if (target.payload.type === 'void') state.rejected.push({ opId: op.id, message: 'Una anulación no se puede anular' });
     else voided.add(target.id);
   }
   const amends = new Map<string, Extract<OpPayload, { type: 'amend' }>['changes']>();
@@ -173,7 +173,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
     if (op.payload.type !== 'amend' || voided.has(op.id)) continue;
     const target = byId.get(op.payload.targetId);
     if (!target || target.payload.type !== 'action') {
-      state.rejected.push({ opId: op.id, message: 'Correction must target an action' });
+      state.rejected.push({ opId: op.id, message: 'La corrección debe aplicarse a una acción' });
       continue;
     }
     const prev = amends.get(target.id) ?? {};
@@ -225,9 +225,9 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         break;
 
       case 'set.start': {
-        if (state.phase === 'in_set') { reject(op, 'A set is already in progress'); break; }
-        if (state.phase === 'finished') { reject(op, 'The match is already finished'); break; }
-        if (p.firstServe !== 'H' && p.firstServe !== 'A') { reject(op, 'Invalid serving team'); break; }
+        if (state.phase === 'in_set') { reject(op, 'Ya hay un set en juego'); break; }
+        if (state.phase === 'finished') { reject(op, 'El partido ya terminó'); break; }
+        if (p.firstServe !== 'H' && p.firstServe !== 'A') { reject(op, 'Equipo al saque no válido'); break; }
         const clone = (l: SideLineup | null): SideLineup | null =>
           l ? { slots: { ...l.slots }, liberos: [...(l.liberos ?? [])], setterId: l.setterId ?? null } : null;
         state.sets.push({
@@ -247,11 +247,11 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
           evaluation: ch?.evaluation ?? p.evaluation,
           extras: { ...(p.extras ?? {}), ...(ch?.extras ?? {}) },
         };
-        if (a.side !== 'H' && a.side !== 'A') { reject(op, 'Invalid team'); break; }
+        if (a.side !== 'H' && a.side !== 'A') { reject(op, 'Equipo no válido'); break; }
         const ev = findEvaluation(dict, a.skill, a.evaluation);
-        if (!ev) { reject(op, `Unknown result ${a.skill}.${a.evaluation}`); break; }
+        if (!ev) { reject(op, `Resultado desconocido ${a.skill}.${a.evaluation}`); break; }
         const set = cur();
-        if (!set) { reject(op, 'No set has been started'); break; }
+        if (!set) { reject(op, 'No se ha iniciado ningún set'); break; }
 
         // The other half of the rally that just ended (e.g. block point after "attack blocked").
         const last = state.rallies[state.rallies.length - 1];
@@ -269,7 +269,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
             break;
           }
         }
-        if (state.phase !== 'in_set') { reject(op, state.phase === 'finished' ? 'The match is already finished' : 'The set has ended — start the next set'); break; }
+        if (state.phase !== 'in_set') { reject(op, state.phase === 'finished' ? 'El partido ya terminó' : 'El set terminó: inicia el siguiente'); break; }
 
         const rally = openRally ?? (openRally = newRally(op.id, set));
         const rec = makeAction(op, a, ev.outcome, rally, set, false, !!ch);
@@ -277,7 +277,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
           .map((id) => actionsById.get(id)!)
           .find((x) => x.deviceId !== rec.deviceId && x.side === rec.side && x.playerId === rec.playerId && x.skill === rec.skill
             && x.evaluation === rec.evaluation && Math.abs(Date.parse(x.createdAt) - Date.parse(rec.createdAt)) < DUPLICATE_WINDOW_MS);
-        if (dup) state.warnings.push({ opId: op.id, message: 'Possible duplicate: the same action was recorded on another device' });
+        if (dup) state.warnings.push({ opId: op.id, message: 'Posible duplicado: la misma acción se registró desde otro dispositivo' });
         rally.actionIds.push(op.id);
         state.actions.push(rec);
         actionsById.set(op.id, rec);
@@ -290,8 +290,8 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
 
       case 'point': {
         const set = cur();
-        if (state.phase !== 'in_set' || !set) { reject(op, 'No set in progress'); break; }
-        if (p.side !== 'H' && p.side !== 'A') { reject(op, 'Invalid team'); break; }
+        if (state.phase !== 'in_set' || !set) { reject(op, 'No hay ningún set en juego'); break; }
+        if (p.side !== 'H' && p.side !== 'A') { reject(op, 'Equipo no válido'); break; }
         const rally = openRally ?? newRally(op.id, set);
         endRally(rally, set, p.side);
         break;
@@ -299,19 +299,19 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
 
       case 'substitution': {
         const set = cur();
-        if (state.phase !== 'in_set' || !set) { reject(op, 'No set in progress'); break; }
+        if (state.phase !== 'in_set' || !set) { reject(op, 'No hay ningún set en juego'); break; }
         const l = set.lineups[p.side];
-        if (!l) { reject(op, 'No lineup recorded for this team'); break; }
+        if (!l) { reject(op, 'No hay alineación registrada para este equipo'); break; }
         const slot = SLOTS.find((s) => l.slots[s] === p.outId);
-        if (!slot) { reject(op, 'The player going out is not on court'); break; }
-        if (SLOTS.some((s) => l.slots[s] === p.inId)) { reject(op, 'The player coming in is already on court'); break; }
+        if (!slot) { reject(op, 'El jugador que sale no está en pista'); break; }
+        if (SLOTS.some((s) => l.slots[s] === p.inId)) { reject(op, 'El jugador que entra ya está en pista'); break; }
         l.slots = { ...l.slots, [slot]: p.inId };
         if (l.setterId === p.outId) l.setterId = p.inId;
         break;
       }
 
       default:
-        reject(op, `Unknown operation ${(p as { type: string }).type}`);
+        reject(op, `Operación desconocida ${(p as { type: string }).type}`);
     }
   }
   return state;

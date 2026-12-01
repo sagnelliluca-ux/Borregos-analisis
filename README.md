@@ -1,4 +1,6 @@
-# VolleyScope
+# Borregos Performance
+
+Plataforma interna de análisis y scouting del voleibol de Borregos Monterrey (código: VolleyScope).
 
 Volleyball scouting and performance-analysis platform: live match coding, rotation
 and zone analysis, video synchronisation, opponent scouting and reports — built
@@ -6,6 +8,7 @@ around a single append-only match event log from which every statistic is derive
 
 - Architecture, schema, workflows, risks and roadmap: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Phase progress: [`docs/PHASE-1.md`](docs/PHASE-1.md)
+- Sistema de diseño y logo oficial: [`docs/DESIGN-SYSTEM.md`](docs/DESIGN-SYSTEM.md)
 
 ## Layout
 

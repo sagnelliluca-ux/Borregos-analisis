@@ -6,7 +6,7 @@ import { HttpError } from '../lib/errors.js';
 import { SESSION_COOKIE } from '../lib/auth.js';
 import { config } from '../config.js';
 
-export const passwordSchema = z.string().min(10, 'Password must be at least 10 characters').max(200);
+export const passwordSchema = z.string().min(10, 'La contraseña debe tener al menos 10 caracteres').max(200);
 const email = z.string().trim().toLowerCase().email();
 
 const registerBody = z.object({
@@ -60,7 +60,7 @@ export default async function authRoutes(app: FastifyInstance) {
     );
     const row = rows[0];
     const ok = await bcrypt.compare(body.password, row?.password_hash ?? DUMMY_HASH);
-    if (!row || !ok) throw new HttpError(401, 'Invalid email or password');
+    if (!row || !ok) throw new HttpError(401, 'Correo o contraseña incorrectos');
     await app.db.query('UPDATE users SET last_login_at = now() WHERE id = $1', [row.id]);
     await startSession(reply, row.id);
     const { password_hash: _, ...user } = row;

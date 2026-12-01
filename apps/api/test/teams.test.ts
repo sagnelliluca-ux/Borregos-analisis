@@ -57,7 +57,7 @@ describe('teams, players, rosters', () => {
     players.extra = extra;
     const dup = await c.post(`/api/teams/${teamId}/roster`, { seasonId, playerId: extra, jerseyNumber: 7, position: 'outside_hitter' });
     expect(dup.statusCode).toBe(409);
-    expect(dup.data.error).toMatch(/jersey/i);
+    expect(dup.data.error).toMatch(/camiseta/i);
     const again = await c.post(`/api/teams/${teamId}/roster`, { seasonId, playerId: players.s, jerseyNumber: 12, position: 'setter' });
     expect(again.statusCode).toBe(409);
     const ok = await c.post(`/api/teams/${teamId}/roster`, { seasonId, playerId: extra, jerseyNumber: 99, position: 'outside_hitter' });

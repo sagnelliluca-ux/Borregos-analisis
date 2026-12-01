@@ -1,43 +1,71 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
-import { BallMark, Icon } from '../components/ui';
+import { useTheme, type ThemePref } from '../lib/theme';
+import { BRAND } from '../lib/brand';
+import { ROLE_ES } from '../lib/i18n';
+import { AppMark, Icon, type IconName } from '../components/ui';
+
+const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
+  { to: '/', label: 'Inicio', icon: 'dashboard', end: true },
+  { to: '/matches', label: 'Partidos', icon: 'matches' },
+  { to: '/teams', label: 'Equipos', icon: 'teams' },
+  { to: '/players', label: 'Jugadores', icon: 'players' },
+  { to: '/settings', label: 'Ajustes', icon: 'settings' },
+];
+
+const THEMES: { value: ThemePref; icon: IconName; label: string }[] = [
+  { value: 'light', icon: 'sun', label: 'Claro' },
+  { value: 'dark', icon: 'moon', label: 'Oscuro' },
+  { value: 'system', icon: 'auto', label: 'Automático' },
+];
 
 export function Layout() {
   const { user, logout } = useAuth();
   const { seasons, season, setSeasonId } = useSeason();
+  const { pref, setPref } = useTheme();
+  const location = useLocation();
+  const initials = (user?.displayName ?? '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><BallMark /> VolleyScope</div>
-        <nav className="nav">
-          <NavLink to="/" end><Icon name="dashboard" /> Dashboard</NavLink>
-          <NavLink to="/teams"><Icon name="teams" /> Teams</NavLink>
-          <NavLink to="/players"><Icon name="players" /> Players</NavLink>
-          <NavLink to="/matches"><Icon name="matches" /> Matches</NavLink>
-          <NavLink to="/settings"><Icon name="settings" /> Settings</NavLink>
+        <div className="brand">
+          <AppMark />
+          <div className="brand-name"><b>{BRAND.product}</b><span>{BRAND.discipline}</span></div>
+        </div>
+        <nav className="nav" aria-label="Principal">
+          {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end}><Icon name={n.icon} /> {n.label}</NavLink>)}
         </nav>
         <div className="sidebar-foot">
-          <div style={{ fontWeight: 600 }}>{user?.displayName}</div>
-          <div className="faint">{user?.organizationName} · {user?.role}</div>
+          <div className="user-card">
+            <span className="avatar" aria-hidden>{initials}</span>
+            <div className="who"><b>{user?.displayName}</b><span>{user ? ROLE_ES[user.role] : ''} · {user?.organizationName}</span></div>
+          </div>
         </div>
       </aside>
       <div className="main">
         <header className="topbar">
-          <label className="check" style={{ gap: 8 }}>
-            <span className="dim" style={{ fontSize: 12 }}>Season</span>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="dim" style={{ fontSize: 13, fontWeight: 500 }}>Temporada</span>
             {seasons.length ? (
-              <select className="input" style={{ width: 160, height: 30 }} value={season?.id ?? ''} onChange={(e) => setSeasonId(e.target.value)} aria-label="Working season">
+              <select className="input" style={{ width: 150, height: 34 }} value={season?.id ?? ''} onChange={(e) => setSeasonId(e.target.value)} aria-label="Temporada de trabajo">
                 {seasons.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
-            ) : (
-              <NavLink to="/settings" className="badge badge-accent">Create a season</NavLink>
-            )}
+            ) : <NavLink to="/settings" className="badge badge-accent">Crear temporada</NavLink>}
           </label>
           <div className="spacer" />
-          <button className="btn btn-ghost btn-sm" onClick={logout}><Icon name="logout" /> Sign out</button>
+          <div className="segmented" role="group" aria-label="Apariencia">
+            {THEMES.map((t) => (
+              <button key={t.value} aria-pressed={pref === t.value} onClick={() => setPref(t.value)} title={t.label} aria-label={t.label} style={{ padding: '0 10px' }}>
+                <Icon name={t.icon} size={16} />
+              </button>
+            ))}
+          </div>
+          <button className="btn btn-ghost btn-sm" onClick={logout}><Icon name="logout" size={16} /> Salir</button>
         </header>
-        <Outlet />
+        {/* Keyed so each page plays its entrance transition. */}
+        <div key={location.pathname} style={{ display: 'contents' }}><Outlet /></div>
       </div>
     </div>
   );

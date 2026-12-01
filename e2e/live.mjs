@@ -24,13 +24,13 @@ const shot = async (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${
 const desk = await (await browser.newContext({ viewport: { width: 1600, height: 1000 } })).newPage();
 watch(desk, 'desktop');
 await desk.goto(BASE);
-await desk.getByRole('button', { name: 'New club? Create a workspace' }).click();
-await desk.getByLabel('Club / organization').fill('Lakeside Volley');
-await desk.getByLabel('Your name').fill('Marta');
-await desk.getByLabel('Email').fill(`live-${stamp}@club.test`);
-await desk.getByLabel('Password').fill('a-very-safe-password');
-await desk.getByRole('button', { name: 'Create workspace' }).click();
-await desk.getByRole('heading', { name: 'Dashboard' }).waitFor();
+await desk.getByRole('button', { name: 'Configurar un nuevo espacio' }).click();
+await desk.getByLabel('Programa / organización').fill('Lakeside Volley');
+await desk.getByLabel('Tu nombre').fill('Marta');
+await desk.getByLabel('Correo electrónico').fill(`live-${stamp}@club.test`);
+await desk.getByLabel('Contraseña').fill('a-very-safe-password');
+await desk.getByRole('button', { name: 'Crear espacio' }).click();
+await desk.getByRole('heading', { name: /^Buen(os|as) / }).waitFor();
 
 // Seed season, teams, roster and default lineup through the API (UI for these is covered by e2e/phase1.mjs).
 const seeded = await desk.evaluate(async () => {
@@ -55,12 +55,12 @@ const seeded = await desk.evaluate(async () => {
   return { season, home, away };
 });
 await desk.reload();
-await desk.getByRole('link', { name: 'Matches' }).click();
-await desk.getByRole('button', { name: 'New match' }).click();
-await desk.getByLabel('Home team').selectOption({ label: 'Lakeside Lions' });
-await desk.getByLabel('Away team').selectOption({ label: 'Harbor Tigers' });
-await desk.getByLabel('Competition').fill('Liga Regional');
-await desk.getByRole('button', { name: 'Create & open live' }).click();
+await desk.getByRole('navigation').getByRole('link', { name: 'Partidos' }).click();
+await desk.getByRole('button', { name: 'Nuevo partido' }).click();
+await desk.getByLabel('Local').selectOption({ label: 'Lakeside Lions' });
+await desk.getByLabel('Visitante').selectOption({ label: 'Harbor Tigers' });
+await desk.getByLabel('Competición').fill('Liga Regional');
+await desk.getByRole('button', { name: 'Crear y abrir' }).click();
 await desk.getByTestId('scoreboard').waitFor();
 const matchId = desk.url().split('/matches/')[1].split('/')[0];
 step('desktop created match and opened live dashboard');
@@ -118,7 +118,7 @@ await phone.getByTestId('register').click();
 await until(async () => (await pts('H')) === 1, 'desktop score H=1');
 step(`phone recorded an ace → desktop score 1-0 in ${Date.now() - t0} ms`);
 await phone.getByText('1 · Jugador').waitFor(); // back to player selection immediately
-await phone.getByText(/✓ #1 Vega · Saque · Ace/).waitFor();
+await phone.locator('.scout-toast').getByText(/#1 Vega · Saque · Ace/).waitFor();
 
 // iPad, landscape, scouting the opponent: all three columns on one screen.
 await ipad.getByRole('group', { name: 'Equipo que registras' }).getByRole('button', { name: 'HAR' }).click();

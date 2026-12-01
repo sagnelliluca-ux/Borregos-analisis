@@ -44,7 +44,7 @@ const opSchema = z.object({
 const opsBody = z.object({ ops: z.array(opSchema).min(1).max(500) });
 const matchParam = z.object({ matchId: id });
 const joinBody = z.object({
-  code: z.string().regex(/^\d{6}$/, 'The code has 6 digits'),
+  code: z.string().regex(/^\d{6}$/, 'El código tiene 6 dígitos'),
   secret: z.string().max(100).optional(),
   deviceId: id,
   label: z.string().trim().min(1).max(40),
@@ -59,7 +59,7 @@ function rateLimit(key: string, max = 10, windowMs = 10 * 60_000) {
   const now = Date.now();
   const e = attempts.get(key);
   if (!e || e.reset < now) { attempts.set(key, { n: 1, reset: now + windowMs }); return; }
-  if (++e.n > max) throw new HttpError(429, 'Too many attempts. Wait a few minutes and try again.');
+  if (++e.n > max) throw new HttpError(429, 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.');
 }
 
 const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -73,30 +73,30 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : (req.query as any)?.token;
     if (token) {
       let p: any;
-      try { p = app.jwt.verify(token); } catch { throw new HttpError(401, 'Device session expired. Join again.'); }
-      if (p.typ !== 'device' || p.mid !== matchId) throw new HttpError(403, 'This device is joined to a different match');
+      try { p = app.jwt.verify(token); } catch { throw new HttpError(401, 'La sesión del dispositivo caducó. Únete de nuevo.'); }
+      if (p.typ !== 'device' || p.mid !== matchId) throw new HttpError(403, 'Este dispositivo está unido a otro partido');
       const { rows } = await app.db.query(
         `SELECT d.revoked_at AS d_rev, s.revoked_at AS s_rev, s.expires_at < now() AS expired
          FROM match_devices d JOIN live_sessions s ON s.match_id = d.match_id WHERE d.match_id=$1 AND d.device_id=$2`,
         [matchId, p.did],
       );
       const r = rows[0];
-      if (!r || r.d_rev || r.s_rev || r.expired) throw new HttpError(401, 'Access to this match was closed by the organiser. Join again.');
+      if (!r || r.d_rev || r.s_rev || r.expired) throw new HttpError(401, 'El organizador cerró el acceso a este partido. Únete de nuevo.');
       return { orgId: p.org, userId: null, deviceId: p.did, canWrite: true };
     }
     let sub: string;
-    try { sub = (await req.jwtVerify<{ sub: string }>({ onlyCookie: true })).sub; } catch { throw new HttpError(401, 'Not authenticated'); }
+    try { sub = (await req.jwtVerify<{ sub: string }>({ onlyCookie: true })).sub; } catch { throw new HttpError(401, 'Sesión no iniciada'); }
     const { rows } = await app.db.query(
       `SELECT u.id, u.role, u.org_id FROM users u JOIN matches m ON m.org_id = u.org_id WHERE u.id=$1 AND m.id=$2`,
       [sub, matchId],
     );
-    if (!rows[0]) throw notFound('Match');
+    if (!rows[0]) throw notFound('Partido');
     return { orgId: rows[0].org_id, userId: rows[0].id, deviceId: null, canWrite: canEdit(rows[0].role) };
   }
 
   async function requireOrganiser(req: FastifyRequest, matchId: string) {
     const p = await principal(req, matchId);
-    if (!p.userId || !p.canWrite) throw new HttpError(403, 'Only signed-in analysts can manage the live session');
+    if (!p.userId || !p.canWrite) throw new HttpError(403, 'Solo los analistas con sesión iniciada pueden gestionar la sesión en vivo');
     return p;
   }
 
@@ -143,7 +143,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
         );
         if (rows[0]) return rows[0];
       }
-      throw new HttpError(503, 'Could not allocate a join code, try again');
+      throw new HttpError(503, 'No se pudo generar un código, inténtalo de nuevo');
     });
     return reply.status(201).send({ session });
   });
@@ -183,14 +183,14 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
       [b.code],
     );
     const s = rows[0];
-    if (!s || (b.secret && !safeEq(b.secret, s.join_secret))) throw new HttpError(404, 'Code not valid or expired');
+    if (!s || (b.secret && !safeEq(b.secret, s.join_secret))) throw new HttpError(404, 'Código no válido o caducado');
     const dev = await app.db.query(
       `INSERT INTO match_devices(match_id, device_id, label, kind) VALUES ($1,$2,$3,$4)
        ON CONFLICT (match_id, device_id) DO UPDATE SET label = EXCLUDED.label, kind = EXCLUDED.kind, last_seen_at = now()
        RETURNING revoked_at`,
       [s.match_id, b.deviceId, b.label, b.kind],
     );
-    if (dev.rows[0].revoked_at) throw new HttpError(403, 'This device was removed from the match by the organiser');
+    if (dev.rows[0].revoked_at) throw new HttpError(403, 'El organizador quitó este dispositivo del partido');
     const expiresIn = Math.max(60, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000));
     const token = app.jwt.sign({ typ: 'device', mid: s.match_id, did: b.deviceId, org: s.org_id }, { expiresIn });
     return { token, matchId: s.match_id, expiresAt: s.expires_at };
@@ -202,7 +202,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     const p = await principal(req, matchId);
     const m = await app.db.query(`SELECT ${MATCH_COLS} FROM ${MATCH_FROM} WHERE m.id=$1 AND m.org_id=$2`, [matchId, p.orgId]);
     const match = m.rows[0];
-    if (!match) throw notFound('Match');
+    if (!match) throw notFound('Partido');
     const dict = await app.db.query('SELECT definition FROM coding_dictionaries WHERE id=$1', [match.dictionaryId]);
 
     const teamData = async (teamId: string) => {
@@ -247,9 +247,9 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
   app.post('/:matchId/ops', async (req) => {
     const { matchId } = matchParam.parse(req.params);
     const p = await principal(req, matchId);
-    if (!p.canWrite) throw new HttpError(403, 'Your role cannot record actions');
+    if (!p.canWrite) throw new HttpError(403, 'Tu rol no permite registrar acciones');
     const { ops } = opsBody.parse(req.body);
-    if (p.deviceId && ops.some((o) => o.deviceId !== p.deviceId)) throw new HttpError(403, 'Ops must be signed with this device id');
+    if (p.deviceId && ops.some((o) => o.deviceId !== p.deviceId)) throw new HttpError(403, 'Los eventos deben llevar el identificador de este dispositivo');
 
     const acks: { id: string; serverSeq: number }[] = [];
     const rejected: { id: string; reason: string }[] = [];
@@ -265,7 +265,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
         const ex = await c.query('SELECT match_id, server_seq, id FROM match_ops WHERE id=$1 OR (match_id=$2 AND device_id=$3 AND device_seq=$4)', [o.id, matchId, o.deviceId, o.deviceSeq]);
         const same = ex.rows.find((r) => r.id === o.id && r.match_id === matchId);
         if (same) acks.push({ id: o.id, serverSeq: same.server_seq });
-        else rejected.push({ id: o.id, reason: 'Conflicting event identifier' });
+        else rejected.push({ id: o.id, reason: 'Identificador de evento en conflicto' });
       }
       await c.query(`UPDATE matches SET status='live' WHERE id=$1 AND status='scheduled'`, [matchId]);
       if (p.deviceId) await c.query('UPDATE match_devices SET last_seen_at=now() WHERE match_id=$1 AND device_id=$2', [matchId, p.deviceId]);
@@ -312,7 +312,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
       const q = z.object({ deviceId: id, label: z.string().max(40).default('Device'), kind: kind.default('desktop') }).safeParse(req.query);
       let p: Principal;
       try {
-        if (!q.success || !matchId) throw new HttpError(400, 'Bad request');
+        if (!q.success || !matchId) throw new HttpError(400, 'Solicitud no válida');
         p = await principal(req, matchId);
       } catch (e) {
         socket.send(JSON.stringify({ type: 'error', status: (e as HttpError).status ?? 401, message: (e as Error).message }));

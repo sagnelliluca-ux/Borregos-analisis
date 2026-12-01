@@ -61,32 +61,32 @@ export function validateLineup(input: LineupInput, roster: RosterEntryLite[]): L
   for (const s of SLOTS) {
     const id = input.slots[s];
     if (!id) {
-      issues.push({ level: 'error', code: 'slot_empty', message: `Slot ${s} is empty` });
+      issues.push({ level: 'error', code: 'slot_empty', message: `La posición ${s} está vacía` });
       continue;
     }
     const r = byId.get(id);
     if (!r) {
-      issues.push({ level: 'error', code: 'not_in_roster', message: `Slot ${s}: player is not on this roster` });
+      issues.push({ level: 'error', code: 'not_in_roster', message: `Posición ${s}: el jugador no está en la plantilla` });
       continue;
     }
-    if (!r.active) issues.push({ level: 'error', code: 'inactive', message: `#${r.jersey} is not an active roster member` });
-    if (used.has(id)) issues.push({ level: 'error', code: 'duplicate', message: `#${r.jersey} appears more than once` });
+    if (!r.active) issues.push({ level: 'error', code: 'inactive', message: `#${r.jersey} no está activo en la plantilla` });
+    if (used.has(id)) issues.push({ level: 'error', code: 'duplicate', message: `#${r.jersey} aparece más de una vez` });
     if (r.position === 'libero')
-      issues.push({ level: 'error', code: 'libero_in_six', message: `#${r.jersey} is a libero and cannot be in the starting six` });
+      issues.push({ level: 'error', code: 'libero_in_six', message: `#${r.jersey} es líbero y no puede estar entre los seis iniciales` });
     used.add(id);
   }
 
   if (input.liberos.length > 2)
-    issues.push({ level: 'error', code: 'too_many_liberos', message: 'At most two liberos can be designated' });
+    issues.push({ level: 'error', code: 'too_many_liberos', message: 'Se pueden designar como máximo dos líberos' });
   const libSet = new Set<string>();
   for (const id of input.liberos) {
     const r = byId.get(id);
     if (!r) {
-      issues.push({ level: 'error', code: 'libero_not_in_roster', message: 'Libero is not on this roster' });
+      issues.push({ level: 'error', code: 'libero_not_in_roster', message: 'El líbero no está en la plantilla' });
       continue;
     }
-    if (used.has(id)) issues.push({ level: 'error', code: 'libero_in_six', message: `#${r.jersey} cannot be both starter and libero` });
-    if (libSet.has(id)) issues.push({ level: 'error', code: 'duplicate_libero', message: `#${r.jersey} designated twice as libero` });
+    if (used.has(id)) issues.push({ level: 'error', code: 'libero_in_six', message: `#${r.jersey} no puede ser titular y líbero a la vez` });
+    if (libSet.has(id)) issues.push({ level: 'error', code: 'duplicate_libero', message: `#${r.jersey} está designado dos veces como líbero` });
     libSet.add(id);
   }
 
@@ -94,16 +94,16 @@ export function validateLineup(input: LineupInput, roster: RosterEntryLite[]): L
   if (!issues.some((i) => i.level === 'error')) {
     const filled = input.slots as Lineup;
     const setters = SLOTS.filter((s) => byId.get(filled[s])?.position === 'setter');
-    if (setters.length === 0) issues.push({ level: 'warning', code: 'no_setter', message: 'No setter in the starting six' });
+    if (setters.length === 0) issues.push({ level: 'warning', code: 'no_setter', message: 'No hay colocador entre los seis iniciales' });
     if (setters.length === 1) {
       const s = setters[0]!;
       const opp = byId.get(filled[oppositeSlot(s)]);
       if (opp && opp.position !== 'opposite')
-        issues.push({ level: 'warning', code: 'setter_opposite', message: `Player across from the setter (slot ${oppositeSlot(s)}) is not an opposite` });
+        issues.push({ level: 'warning', code: 'setter_opposite', message: `El jugador frente al colocador (posición ${oppositeSlot(s)}) no es opuesto` });
     }
     const mbs = SLOTS.filter((s) => byId.get(filled[s])?.position === 'middle_blocker');
     if (mbs.length === 2 && oppositeSlot(mbs[0]!) !== mbs[1])
-      issues.push({ level: 'warning', code: 'middles_adjacent', message: 'Middle blockers are not across from each other' });
+      issues.push({ level: 'warning', code: 'middles_adjacent', message: 'Los centrales no están enfrentados' });
   }
   return issues;
 }

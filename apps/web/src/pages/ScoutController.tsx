@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  POSITION_ABBR, SLOTS, findEvaluation, findSkill, other, rotationOf,
+  SLOTS, findEvaluation, findSkill, other, rotationOf,
   type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type Side, type SkillDef,
 } from '@volleyscope/domain';
 import { deviceToken, clearDeviceToken, defaultDeviceLabel } from '../lib/live/device';
 import { useLiveMatch, type Bootstrap } from '../lib/live/useLiveMatch';
 import { SetStartPanel, SyncBadge, describeAction, playerIndex, teamColor, teamOf, teamShort, useWide } from '../components/live';
 import type { RosterPlayer } from '../lib/live/useLiveMatch';
+import { POSITION_ABBR_ES } from '../lib/i18n';
+import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
 
 type Step = 'player' | 'skill' | 'result' | 'extras' | 'confirm';
 interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
@@ -31,16 +33,18 @@ export function ScoutController() {
     const unauthorized = bootError.status === 401 || bootError.status === 403;
     return (
       <div className="scout"><div className="scout-center">
+        <BrandLogo height={48} />
         <h1>{unauthorized ? 'Este dispositivo no está conectado al partido' : 'No se pudo cargar el partido'}</h1>
         <p className="dim">{bootError.message}</p>
         <Link className="register-btn" style={{ display: 'grid', placeItems: 'center' }} to="/join" onClick={() => clearDeviceToken(matchId)}>Unirse con código</Link>
       </div></div>
     );
   }
-  if (!boot || !state || !sync || !snap) return <div className="scout"><div className="scout-center dim">Cargando partido…</div></div>;
+  if (!boot || !state || !sync || !snap) return <Splash label="Cargando partido" />;
   if (snap.status === 'revoked') {
     return (
       <div className="scout"><div className="scout-center">
+        <BrandLogo height={48} />
         <SyncBadge status="revoked" pending={snap.pendingCount} />
         <h1>Acceso cerrado</h1>
         <p className="dim">{snap.lastError ?? 'El organizador cerró la sesión de este partido.'}</p>
@@ -95,7 +99,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     const extras = Object.fromEntries(Object.entries(d.extras).filter(([, v]) => v != null && v !== '')) as ActionExtras;
     const desc = describeAction(boot, players, { playerId: d.playerId, skill: d.skill, evaluation: d.evaluation });
     await record({ type: 'action', side, playerId: d.playerId, skill: d.skill, evaluation: d.evaluation, ...(Object.keys(extras).length ? { extras } : {}) },
-      `✓ ${desc.who} · ${desc.skill} · ${desc.result}`);
+      `${desc.who} · ${desc.skill} · ${desc.result}`);
     reset();
   }
 
@@ -151,15 +155,15 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
           </button>
         ))}
       </div>
-      <button className="btn btn-ghost gear" onClick={() => setMenu(true)} aria-label="Ajustes">⚙︎</button>
+      <button className="gear" onClick={() => setMenu(true)} aria-label="Ajustes"><Icon name="sliders" size={18} /></button>
     </div>
   );
 
   const bottom = canWrite && state.phase === 'in_set' && (
     <div className="scout-bottom">
-      <button onClick={undoLast}>↶ Deshacer</button>
+      <button onClick={undoLast}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="undo" size={16} /> Deshacer</span></button>
       {(['H', 'A'] as const).map((s) => (
-        <button key={s} onClick={() => record({ type: 'point', side: s }, `+1 punto ${teamShort(boot, s)}`)} style={{ borderTop: `3px solid ${teamColor(boot, s)}` }}>
+        <button key={s} className="pt" onClick={() => record({ type: 'point', side: s }, `+1 punto ${teamShort(boot, s)}`)}>
           + Punto {teamShort(boot, s)}
         </button>
       ))}
@@ -210,7 +214,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
                     <div className="big-grid" style={{ gridTemplateColumns: '1fr' }}>
                       {skill.evaluations.map((e) => (
                         <button key={e.code} className={`big-btn result-btn tone-${e.tone} ${draft.evaluation === e.code ? 'selected' : ''}`} onClick={() => pickResult(e)}>
-                          {e.label}
+                          <span className="label">{e.label}</span>
                           <span className="sub">{e.outcome === 'point' ? `+1 ${teamShort(boot, side)}` : e.outcome === 'error' ? `+1 ${teamShort(boot, other(side))}` : 'sigue el rally'}</span>
                         </button>
                       ))}
@@ -223,7 +227,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
                   {askExtras(skill).length > 0 && (
                     <Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} />
                   )}
-                  <button className="register-btn" onClick={() => register()} data-testid="register">REGISTRAR ACCIÓN</button>
+                  <div className="register-sticky"><button className="register-btn" onClick={() => register()} data-testid="register">REGISTRAR ACCIÓN</button></div>
                 </div>
               )}
             </section>
@@ -277,7 +281,7 @@ function PlayerGrid({ boot, side, state, selected, onPick }: {
     <button key={p.playerId} className={`big-btn player-btn ${isBench ? 'bench' : ''} ${selected === p.playerId ? 'selected' : ''}`}
       style={{ ['--team' as string]: color }} onClick={() => onPick(p.playerId)} aria-label={`${p.jerseyNumber} ${p.firstName} ${p.lastName}`}>
       <span className="num">{p.jerseyNumber}</span>
-      <span className="who"><b>{p.lastName}</b><span className="sub">{p.firstName} · {POSITION_ABBR[p.position]}</span></span>
+      <span className="who"><b>{p.lastName}</b><span className="sub">{p.firstName} · {POSITION_ABBR_ES[p.position]}</span></span>
     </button>
   );
   return (
@@ -285,7 +289,7 @@ function PlayerGrid({ boot, side, state, selected, onPick }: {
       {team.roster.length === 0 && <div className="faint" style={{ fontSize: 14 }}>Este equipo no tiene plantilla: registra sus acciones como «Equipo».</div>}
       <div className="big-grid">
         {primary.map((p) => btn(p))}
-        <button className={`big-btn ${selected === null ? 'selected' : ''}`} onClick={() => onPick(null)} style={{ borderStyle: 'dashed' }}>
+        <button className={`big-btn team-btn ${selected === null ? 'selected' : ''}`} onClick={() => onPick(null)}>
           EQUIPO<span className="sub">sin jugador</span>
         </button>
       </div>
@@ -341,17 +345,17 @@ function SettingsSheet({ settings, onChange, onClose, boot, presence }: { settin
   return (
     <div className="sheet" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-label="Ajustes del controlador">
-        <h2>Ajustes de registro</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><h2 style={{ fontSize: 22 }}>Ajustes de registro</h2><div style={{ flex: 1 }} /><BrandLogo height={28} /></div>
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>{boot.match.homeName} – {boot.match.awayName} · {presence} dispositivo{presence === 1 ? '' : 's'} conectado{presence === 1 ? '' : 's'}</p>
-        <label className="toggle-row"><span>Pedir confirmación («Registrar acción»)</span>
-          <input type="checkbox" checked={settings.confirm} onChange={(e) => onChange({ ...settings, confirm: e.target.checked })} /></label>
+        <div className="toggle-row"><span>Pedir confirmación («Registrar acción»)</span>
+          <Switch label="Pedir confirmación" checked={settings.confirm} onChange={(v) => onChange({ ...settings, confirm: v })} /></div>
         <h3 style={{ marginTop: 8 }}>Detalles opcionales a pedir</h3>
         {(Object.keys(EXTRA_LABEL) as ExtraKey[]).map((k) => (
-          <label key={k} className="toggle-row"><span>{EXTRA_LABEL[k]}</span>
-            <input type="checkbox" checked={settings.ask[k]} onChange={(e) => onChange({ ...settings, ask: { ...settings.ask, [k]: e.target.checked } })} /></label>
+          <div key={k} className="toggle-row"><span>{EXTRA_LABEL[k]}</span>
+            <Switch label={EXTRA_LABEL[k]} checked={settings.ask[k]} onChange={(v) => onChange({ ...settings, ask: { ...settings.ask, [k]: v } })} /></div>
         ))}
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>La rotación se calcula automáticamente a partir de la alineación y del marcador.</p>
-        <button className="register-btn" style={{ minHeight: 60, fontSize: 18 }} onClick={onClose}>Listo</button>
+        <button className="register-btn" style={{ minHeight: 56, fontSize: 17, marginTop: 10 }} onClick={onClose}>Listo</button>
       </div>
     </div>
   );

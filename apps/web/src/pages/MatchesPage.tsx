@@ -5,14 +5,15 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import type { Team } from '../lib/types';
-import { ErrorAlert, Field, Modal } from '../components/ui';
+import { ErrorAlert, Field, Icon, Modal } from '../components/ui';
+import { fmtDateTime } from '../lib/i18n';
 
 interface MatchRow {
   id: string; scheduledAt: string; competition: string | null; venue: string | null; status: string; opCount: number;
   homeName: string; awayName: string; homeColor: string; awayColor: string; bestOf: number;
 }
 
-const STATUS: Record<string, string> = { scheduled: 'Scheduled', live: 'Live', finished: 'Finished', abandoned: 'Abandoned' };
+const STATUS: Record<string, string> = { scheduled: 'Programado', live: 'En vivo', finished: 'Terminado', abandoned: 'Suspendido' };
 
 export function MatchesPage() {
   const { canEdit } = useAuth();
@@ -21,25 +22,25 @@ export function MatchesPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>Matches</h1><div className="dim">Create a match, open its live screen and connect phones or tablets to scout it.</div></div>
+        <div><div className="eyebrow">Centro de partido</div><h1 className="large-title">Partidos</h1><p className="subtitle">Crea un partido, abre su pantalla en vivo y conecta móviles o iPad para el scouting.</p></div>
         <div className="spacer" />
-        <Link className="btn" to="/join">Join with a code</Link>
-        {canEdit && <button className="btn btn-primary" onClick={() => setCreating(true)}>New match</button>}
+        <Link className="btn" to="/join"><Icon name="qr" size={16} /> Unirse con código</Link>
+        {canEdit && <button className="btn btn-primary" onClick={() => setCreating(true)}><Icon name="plus" size={16} /> Nuevo partido</button>}
       </div>
       <ErrorAlert error={q.error} />
       <div className="panel">
-        {q.isLoading ? <div className="empty">Loading…</div> : !q.data?.matches.length ? <div className="empty">No matches yet.</div> : (
+        {q.isLoading ? <div className="panel-body"><div className="skeleton" style={{ height: 160 }} /></div> : !q.data?.matches.length ? <div className="empty"><b>Aún no hay partidos</b>Crea el primero para empezar a registrar estadísticas.</div> : (
           <table className="table">
-            <thead><tr><th>Date</th><th>Match</th><th>Competition</th><th>Status</th><th className="right">Events</th><th /></tr></thead>
+            <thead><tr><th>Fecha</th><th>Partido</th><th>Competición</th><th>Estado</th><th className="right">Eventos</th><th /></tr></thead>
             <tbody>
               {q.data.matches.map((m) => (
                 <tr key={m.id}>
-                  <td className="num dim">{new Date(m.scheduledAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                  <td className="num dim">{fmtDateTime(m.scheduledAt)}</td>
                   <td><span className="team-dot" style={{ background: m.homeColor }} /> {m.homeName} – {m.awayName} <span className="team-dot" style={{ background: m.awayColor }} /></td>
                   <td className="dim">{m.competition ?? '—'}</td>
-                  <td>{m.status === 'live' ? <span className="badge" style={{ color: 'var(--danger)' }}>● Live</span> : <span className="badge">{STATUS[m.status]}</span>}</td>
+                  <td>{m.status === 'live' ? <span className="badge badge-live">En vivo</span> : <span className={`badge ${m.status === 'finished' ? 'badge-success' : ''}`}>{STATUS[m.status]}</span>}</td>
                   <td className="right num">{m.opCount}</td>
-                  <td className="right"><Link className="btn btn-sm btn-primary" to={`/matches/${m.id}/live`}>Open live</Link></td>
+                  <td className="right"><Link className="btn btn-sm btn-primary" to={`/matches/${m.id}/live`}>Abrir</Link></td>
                 </tr>
               ))}
             </tbody>
@@ -67,36 +68,36 @@ function NewMatchModal({ onClose }: { onClose: () => void }) {
   });
   const list = teams.data?.teams ?? [];
   return (
-    <Modal title="New match" onClose={onClose}>
+    <Modal title="Nuevo partido" onClose={onClose}>
       <form onSubmit={(e: FormEvent) => { e.preventDefault(); create.mutate(); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <ErrorAlert error={create.error} />
-        {list.length < 2 && <div className="alert alert-warning">You need at least two teams (yours and the opponent). <Link to="/teams" style={{ color: 'var(--accent)' }}>Create teams</Link></div>}
+        {list.length < 2 && <div className="alert alert-warning">Necesitas al menos dos equipos (Borregos y el rival). <Link to="/teams" className="link">Crear equipos</Link></div>}
         <div className="form-grid">
-          <Field label="Home team">
+          <Field label="Local">
             <select className="input" required value={f.homeTeamId} onChange={(e) => setF({ ...f, homeTeamId: e.target.value })}>
-              <option value="">Select…</option>{list.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              <option value="">Elegir…</option>{list.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Field>
-          <Field label="Away team">
+          <Field label="Visitante">
             <select className="input" required value={f.awayTeamId} onChange={(e) => setF({ ...f, awayTeamId: e.target.value })}>
-              <option value="">Select…</option>{list.filter((t) => t.id !== f.homeTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              <option value="">Elegir…</option>{list.filter((t) => t.id !== f.homeTeamId).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Field>
-          <Field label="Date & time"><input className="input" type="datetime-local" required value={f.scheduledAt} onChange={(e) => setF({ ...f, scheduledAt: e.target.value })} /></Field>
-          <Field label="Competition"><input className="input" value={f.competition} onChange={(e) => setF({ ...f, competition: e.target.value })} /></Field>
-          <Field label="Venue"><input className="input" value={f.venue} onChange={(e) => setF({ ...f, venue: e.target.value })} /></Field>
-          <Field label="Format">
+          <Field label="Fecha y hora"><input className="input" type="datetime-local" required value={f.scheduledAt} onChange={(e) => setF({ ...f, scheduledAt: e.target.value })} /></Field>
+          <Field label="Competición"><input className="input" value={f.competition} onChange={(e) => setF({ ...f, competition: e.target.value })} /></Field>
+          <Field label="Sede"><input className="input" value={f.venue} onChange={(e) => setF({ ...f, venue: e.target.value })} /></Field>
+          <Field label="Formato">
             <select className="input" value={f.bestOf} onChange={(e) => setF({ ...f, bestOf: Number(e.target.value) })}>
-              <option value={5}>Best of 5</option><option value={3}>Best of 3</option><option value={1}>Single set</option>
+              <option value={5}>Al mejor de 5</option><option value={3}>Al mejor de 3</option><option value={1}>Set único</option>
             </select>
           </Field>
-          <Field label="Set points"><input className="input" type="number" min={5} max={50} value={f.setPoints} onChange={(e) => setF({ ...f, setPoints: Number(e.target.value) })} /></Field>
-          <Field label="Deciding-set points"><input className="input" type="number" min={5} max={50} value={f.tiebreakPoints} onChange={(e) => setF({ ...f, tiebreakPoints: Number(e.target.value) })} /></Field>
+          <Field label="Puntos por set"><input className="input" type="number" min={5} max={50} value={f.setPoints} onChange={(e) => setF({ ...f, setPoints: Number(e.target.value) })} /></Field>
+          <Field label="Puntos del set decisivo"><input className="input" type="number" min={5} max={50} value={f.tiebreakPoints} onChange={(e) => setF({ ...f, tiebreakPoints: Number(e.target.value) })} /></Field>
         </div>
-        <p className="faint" style={{ margin: 0, fontSize: 12 }}>Rosters and default lineups come from the selected season{season ? ` (${season.name})` : ''}.</p>
+        <p className="faint" style={{ margin: 0, fontSize: 12 }}>Plantillas y alineaciones se toman de la temporada seleccionada{season ? ` (${season.name})` : ''}.</p>
         <div className="form-actions">
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={create.isPending}>Create & open live</button>
+          <button type="button" className="btn" onClick={onClose}>Cancelar</button>
+          <button className="btn btn-primary" disabled={create.isPending}>Crear y abrir</button>
         </div>
       </form>
     </Modal>

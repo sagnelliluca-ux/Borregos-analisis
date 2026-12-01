@@ -60,7 +60,7 @@ export default async function playerRoutes(app: FastifyInstance) {
   app.get('/:id', async (req) => {
     const { id } = idParam.parse(req.params);
     const { rows } = await app.db.query(`SELECT ${COLS} FROM players p WHERE p.id=$1 AND p.org_id=$2`, [id, req.user_.orgId]);
-    if (!rows[0]) throw notFound('Player');
+    if (!rows[0]) throw notFound('Jugador');
     const [memberships, scouted] = await Promise.all([
       app.db.query(
         `SELECT r.id, r.team_id AS "teamId", t.name AS "teamName", t.short_name AS "teamShort", t.color AS "teamColor",
@@ -86,7 +86,7 @@ export default async function playerRoutes(app: FastifyInstance) {
       [id, req.user_.orgId, b.firstName, b.lastName, b.birthDate ?? null, b.heightCm ?? null, b.dominantHand ?? null,
        b.primaryPosition, b.notes ?? null, b.archived ?? null],
     );
-    if (!rows[0]) throw notFound('Player');
+    if (!rows[0]) throw notFound('Jugador');
     return { player: rows[0] };
   });
 }

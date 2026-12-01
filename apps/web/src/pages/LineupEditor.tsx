@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { POSITION_ABBR, SLOTS, rotate, validateLineup, type Lineup, type Slot } from '@volleyscope/domain';
+import { SLOTS, rotate, validateLineup, type Lineup, type Slot } from '@volleyscope/domain';
 import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type { RosterEntry, Team, TeamLineup } from '../lib/types';
+import { POSITION_ABBR_ES } from '../lib/i18n';
 import { HalfCourt, SLOT_CENTER } from '../components/HalfCourt';
 import { ErrorAlert, Jersey, PositionBadge } from '../components/ui';
 
@@ -72,21 +73,20 @@ export function LineupEditor({ team, seasonId, roster }: { team: Team; seasonId:
     setDraft((d) => ({ ...d, slots: rotate(d.slots as Lineup) }));
   };
 
-  if (q.isLoading) return <div className="faint">Loading…</div>;
-  if (active.length === 0) return <div className="panel empty">Add players to the roster before configuring a lineup.</div>;
+  if (q.isLoading) return <div className="skeleton" style={{ height: 360 }} />;
+  if (active.length === 0) return <div className="panel empty"><b>Sin jugadores activos</b>Añade jugadores a la plantilla antes de configurar la alineación.</div>;
   const inSix = new Set(Object.values(draft.slots).filter(Boolean));
 
   return (
     <div className="panel">
       <div className="panel-head">
-        <h2>Default starting lineup</h2>
-        <span className="dim" style={{ fontSize: 12 }}>Prefilled when a match is created. Slot 1 serves first.</span>
+        <div><h2>Alineación inicial</h2><div className="faint" style={{ fontSize: 13, marginTop: 2 }}>Se usa al iniciar cada set. La posición 1 saca primero.</div></div>
         <div className="spacer" />
         {canEdit && <>
-          <button className="btn btn-sm" onClick={rotateDraft} disabled={SLOTS.some((s) => !draft.slots[s])} title="Rotate every player one position clockwise">Rotate ↻</button>
-          {q.data?.lineup.isSet && <button className="btn btn-sm btn-danger" disabled={clear.isPending} onClick={() => confirm('Clear the saved lineup?') && clear.mutate()}>Clear</button>}
+          <button className="btn btn-sm" onClick={rotateDraft} disabled={SLOTS.some((s) => !draft.slots[s])} title="Rota a todos una posición en sentido horario">Rotar ↻</button>
+          {q.data?.lineup.isSet && <button className="btn btn-sm btn-danger" disabled={clear.isPending} onClick={() => confirm('¿Borrar la alineación guardada?') && clear.mutate()}>Borrar</button>}
           <button className="btn btn-sm btn-primary" disabled={!dirty || errors.length > 0 || save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : saved ? 'Saved ✓' : 'Save lineup'}
+            {save.isPending ? 'Guardando…' : saved ? 'Guardada ✓' : 'Guardar alineación'}
           </button>
         </>}
       </div>
@@ -98,20 +98,23 @@ export function LineupEditor({ team, seasonId, roster }: { team: Team; seasonId:
               const { x, y } = SLOT_CENTER[s];
               return (
                 <g key={s} className={`court-slot ${selected === s ? 'selected' : ''}`} onClick={() => canEdit && setSelected(s)}
-                  role="button" aria-label={`Slot ${s}${r ? `: #${r.jerseyNumber} ${r.lastName}` : ': empty'}`} tabIndex={canEdit ? 0 : -1}
+                  role="button" aria-label={`Posición ${s}${r ? `: #${r.jerseyNumber} ${r.lastName}` : ': vacía'}`} tabIndex={canEdit ? 0 : -1}
                   onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && canEdit && setSelected(s)}>
-                  <circle className="slot-ring" cx={x} cy={y} r={0.95} fill={r ? team.color : 'rgba(0,0,0,0.25)'} stroke="#fff" strokeWidth={0.05} strokeDasharray={r ? undefined : '0.15 0.12'} />
-                  <text x={x} y={y + (r ? 0.05 : 0.15)} textAnchor="middle" fontSize={r ? 0.75 : 0.5} fontWeight={700} fill="#fff" fontFamily="var(--mono)">{r ? r.jerseyNumber : '+'}</text>
-                  {r && <text x={x} y={y + 0.55} textAnchor="middle" fontSize={0.3} fill="#fff" opacity={0.9}>{POSITION_ABBR[r.position]}</text>}
-                  <text x={x} y={y + 1.45} textAnchor="middle" fontSize={0.34} fill="#fff" opacity={0.85}>{r ? r.lastName.slice(0, 12) : `Slot ${s}`}</text>
-                  <text x={x - 0.95} y={y - 0.7} fontSize={0.3} fill="#fff" opacity={0.6} fontFamily="var(--mono)">{s}</text>
+                  <circle className="slot-ring" cx={x} cy={y} r={0.95} fill={r ? team.color : 'rgba(255,255,255,0.06)'} stroke="#fff" strokeWidth={0.05} strokeDasharray={r ? undefined : '0.15 0.12'} />
+                  {/* Labels are laid out at 100× and scaled down: Chromium mis-renders fractional font sizes in scaled SVG. */}
+                  <g transform={`translate(${x} ${y}) scale(0.01)`} style={{ pointerEvents: 'none' }}>
+                    <text y={r ? 5 : 15} textAnchor="middle" fontSize={r ? 72 : 50} fontWeight={700} fill="#fff" style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.03em' }}>{r ? r.jerseyNumber : '+'}</text>
+                    {r && <text y={52} textAnchor="middle" fontSize={24} fontWeight={700} fill="#fff" opacity={0.85} style={{ letterSpacing: '0.06em' }}>{POSITION_ABBR_ES[r.position]}</text>}
+                    <text y={142} textAnchor="middle" fontSize={32} fontWeight={600} fill="#fff" opacity={0.92}>{r ? r.lastName.slice(0, 12) : `Posición ${s}`}</text>
+                    <text x={-95} y={-70} fontSize={26} fontWeight={600} fill="#fff" opacity={0.55}>{s}</text>
+                  </g>
                 </g>
               );
             })}
           </HalfCourt>
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="dim" style={{ fontSize: 12 }}>Liberos:</span>
-            {draft.liberos.length === 0 ? <span className="faint" style={{ fontSize: 12 }}>none</span> : draft.liberos.map((id) => {
+            <span className="dim" style={{ fontSize: 13 }}>Líberos:</span>
+            {draft.liberos.length === 0 ? <span className="faint" style={{ fontSize: 13 }}>ninguno</span> : draft.liberos.map((id) => {
               const r = byId.get(id);
               return r ? <span key={id} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Jersey n={r.jerseyNumber} color="#ff8a65" /> {r.lastName}</span> : null;
             })}
@@ -128,7 +131,7 @@ export function LineupEditor({ team, seasonId, roster }: { team: Team; seasonId:
           {canEdit ? (
             <>
               <div>
-                <h3 style={{ marginBottom: 8 }}>{selected ? `Assign slot ${selected}` : 'Select a slot on the court'}</h3>
+                <h3 style={{ marginBottom: 8 }}>{selected ? `Asignar posición ${selected}` : 'Elige una posición en la pista'}</h3>
                 <div className="slot-pick">
                   {active.filter((r) => r.position !== 'libero').map((r) => (
                     <button key={r.id} className={`btn ${inSix.has(r.playerId) ? 'in-use' : ''}`} onClick={() => assign(r.playerId)} disabled={!selected}>
@@ -139,7 +142,7 @@ export function LineupEditor({ team, seasonId, roster }: { team: Team; seasonId:
                 </div>
               </div>
               <div>
-                <h3 style={{ marginBottom: 8 }}>Liberos (max 2)</h3>
+                <h3 style={{ marginBottom: 8 }}>Líberos (máx. 2)</h3>
                 <div className="slot-pick">
                   {active.filter((r) => !inSix.has(r.playerId)).map((r) => (
                     <label key={r.id} className="check btn" style={{ justifyContent: 'flex-start' }}>
@@ -150,7 +153,7 @@ export function LineupEditor({ team, seasonId, roster }: { team: Team; seasonId:
                 </div>
               </div>
             </>
-          ) : !q.data?.lineup.isSet && <div className="faint">No default lineup saved.</div>}
+          ) : !q.data?.lineup.isSet && <div className="faint">No hay alineación guardada.</div>}
         </div>
       </div>
     </div>

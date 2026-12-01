@@ -32,15 +32,15 @@ export function TeamsPage() {
   return (
     <div className="page">
       <div className="page-head">
-        <div><h1>Teams</h1><div className="dim">Own teams and opponents{season ? ` · roster sizes for ${season.name}` : ''}</div></div>
+        <div><div className="eyebrow">Gestión</div><h1 className="large-title">Equipos</h1><p className="subtitle">Equipos de Borregos y rivales{season ? ` · plantillas de ${season.name}` : ''}</p></div>
         <div className="spacer" />
-        <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived</label>
-        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>New team</button>}
+        <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Mostrar archivados</label>
+        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo equipo</button>}
       </div>
       <ErrorAlert error={error} />
-      {isLoading && <div className="faint">Loading…</div>}
-      {data && teams.length === 0 && <div className="panel empty">No teams yet. {canEdit && 'Create your own team first, then add opponents.'}</div>}
-      {[['Own teams', own], ['Opponents', opp]].map(([label, list]) => (list as Team[]).length > 0 && (
+      {isLoading && <div className="grid grid-cards">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 140 }} />)}</div>}
+      {data && teams.length === 0 && <div className="panel empty"><b>Todavía no hay equipos</b>{canEdit && 'Crea primero el equipo de Borregos y después sus rivales.'}</div>}
+      {[['Borregos', own], ['Rivales', opp]].map(([label, list]) => (list as Team[]).length > 0 && (
         <section key={label as string} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h3>{label as string}</h3>
           <div className="grid grid-cards">
@@ -54,9 +54,9 @@ export function TeamsPage() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <span className="num" style={{ fontSize: 18, fontWeight: 600 }}>{t.rosterSize ?? 0}</span>
-                  <span className="dim" style={{ fontSize: 12 }}>active players</span>
-                  {t.archivedAt && <span className="badge" style={{ marginLeft: 'auto' }}>Archived</span>}
+                  <span className="num" style={{ font: '700 24px var(--font-display)', letterSpacing: '-0.03em' }}>{t.rosterSize ?? 0}</span>
+                  <span className="dim" style={{ fontSize: 13 }}>jugadores activos</span>
+                  {t.archivedAt && <span className="badge" style={{ marginLeft: 'auto' }}>Archivado</span>}
                 </div>
               </Link>
             ))}
@@ -64,8 +64,8 @@ export function TeamsPage() {
         </section>
       ))}
       {creating && (
-        <Modal title="New team" onClose={() => setCreating(false)}>
-          <TeamForm submitLabel="Create team" pending={create.isPending} error={create.error}
+        <Modal title="Nuevo equipo" onClose={() => setCreating(false)}>
+          <TeamForm submitLabel="Crear equipo" pending={create.isPending} error={create.error}
             onSubmit={(v) => create.mutate(v)} onCancel={() => setCreating(false)} />
         </Modal>
       )}

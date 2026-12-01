@@ -103,7 +103,7 @@ export default async function teamRoutes(app: FastifyInstance) {
   app.get('/:id', async (req) => {
     const { id } = idParam.parse(req.params);
     const { rows } = await app.db.query(`SELECT ${TEAM_COLS} FROM teams t WHERE t.id=$1 AND t.org_id=$2`, [id, req.user_.orgId]);
-    if (!rows[0]) throw notFound('Team');
+    if (!rows[0]) throw notFound('Equipo');
     return { team: rows[0] };
   });
 
@@ -117,7 +117,7 @@ export default async function teamRoutes(app: FastifyInstance) {
        WHERE id=$1 AND org_id=$2 RETURNING ${TEAM_COLS}`,
       [id, req.user_.orgId, b.name, b.shortName, b.club ?? null, b.category ?? null, b.isOwnTeam, b.color, b.archived ?? null],
     );
-    if (!rows[0]) throw notFound('Team');
+    if (!rows[0]) throw notFound('Equipo');
     return { team: rows[0] };
   });
 
@@ -157,7 +157,7 @@ export default async function teamRoutes(app: FastifyInstance) {
     const entry = await tx(app.db, async (c) => {
       await assertTeam(c, id, req.user_.orgId);
       const cur = await c.query('SELECT season_id, player_id FROM team_roster WHERE id=$1 AND team_id=$2 FOR UPDATE', [entryId, id]);
-      if (!cur.rows[0]) throw notFound('Roster entry');
+      if (!cur.rows[0]) throw notFound('Registro de plantilla');
       const { season_id, player_id } = cur.rows[0];
       if (b.isCaptain) await c.query('UPDATE team_roster SET is_captain=false WHERE team_id=$1 AND season_id=$2 AND id<>$3', [id, season_id, entryId]);
       await c.query(
@@ -180,7 +180,7 @@ export default async function teamRoutes(app: FastifyInstance) {
     await tx(app.db, async (c) => {
       await assertTeam(c, id, req.user_.orgId);
       const { rows } = await c.query('DELETE FROM team_roster WHERE id=$1 AND team_id=$2 RETURNING season_id, player_id', [entryId, id]);
-      if (!rows[0]) throw notFound('Roster entry');
+      if (!rows[0]) throw notFound('Registro de plantilla');
       await dropFromLineup(c, id, rows[0].season_id, rows[0].player_id);
     });
     return { ok: true };
@@ -205,7 +205,7 @@ export default async function teamRoutes(app: FastifyInstance) {
       const roster = await loadRoster(c, id, b.seasonId);
       const issues = validateLineup({ slots: b.slots, liberos: b.liberos }, roster.map(toLite));
       const errors = issues.filter((i) => i.level === 'error');
-      if (errors.length) throw new HttpError(422, 'Lineup is not valid', errors);
+      if (errors.length) throw new HttpError(422, 'La alineación no es válida', errors);
       await c.query('DELETE FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [id, b.seasonId]);
       await c.query('DELETE FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [id, b.seasonId]);
       for (const s of SLOTS) {

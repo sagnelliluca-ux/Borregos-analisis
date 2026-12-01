@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 const pool = createPool(config.databaseUrl);
 await migrate(pool);
 const app = await buildApp({ db: pool, jwtSecret: config.jwtSecret, databaseUrl: config.databaseUrl,
-  webDist: process.env.WEB_DIST ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist'), secureCookies: config.secureCookies, logger: true });
+  webDist: process.env.WEB_DIST ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist'),
+  brandDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/public/brand'), secureCookies: config.secureCookies, logger: true });
 await app.listen({ port: config.port, host: config.host });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

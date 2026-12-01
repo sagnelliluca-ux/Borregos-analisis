@@ -9,7 +9,7 @@ export interface TeamBoot { roster: RosterPlayer[]; defaultLineup: { slots: Reco
 export interface Bootstrap {
   match: {
     id: string; homeTeamId: string; awayTeamId: string; homeName: string; awayName: string; homeShort: string; awayShort: string;
-    homeColor: string; awayColor: string; bestOf: 1 | 3 | 5; setPoints: number; tiebreakPoints: number; status: string;
+    homeColor: string; awayColor: string; homeOwn: boolean; awayOwn: boolean; bestOf: 1 | 3 | 5; setPoints: number; tiebreakPoints: number; status: string;
     scheduledAt: string; competition: string | null; venue: string | null;
   };
   dictionary: CodingDictionary;
