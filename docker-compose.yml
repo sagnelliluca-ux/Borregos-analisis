@@ -1,0 +1,14 @@
+# Local PostgreSQL for development. Creates the dev and test databases.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: volleyscope
+      POSTGRES_PASSWORD: volleyscope
+      POSTGRES_DB: volleyscope
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+volumes:
+  pgdata:

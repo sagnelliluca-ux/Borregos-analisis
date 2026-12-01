@@ -1,0 +1,14 @@
+{
+  "name": "volleyscope",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:api": "pnpm --filter @volleyscope/api dev",
+    "dev:web": "pnpm --filter @volleyscope/web dev",
+    "migrate": "pnpm --filter @volleyscope/api migrate",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build"
+  },
+  "packageManager": "pnpm@10.28.0"
+}
