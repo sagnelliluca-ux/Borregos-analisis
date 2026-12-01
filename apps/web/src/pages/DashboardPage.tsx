@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { summarize, type PlayedRaw, type Summary } from '../lib/dashboard';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -6,10 +8,12 @@ import { BRAND } from '../lib/brand';
 import { fmtDate, fmtDateTime, greeting } from '../lib/i18n';
 import { AnimatedNumber, BrandLogo, ErrorAlert, Icon } from '../components/ui';
 
-interface Summary {
-  id: string; scheduledAt: string; competition: string | null; status: string;
-  homeName: string; awayName: string; homeShort: string; awayShort: string; homeColor: string; awayColor: string;
-  homeOwn: boolean; awayOwn: boolean; setsWon: { H: number; A: number }; sets: { H: number; A: number }[]; phase: string;
+interface DashboardRaw {
+  counts: Dashboard['counts'];
+  currentSeason: Dashboard['currentSeason'];
+  teams: Dashboard['teams'];
+  upcomingMatches: Dashboard['upcomingMatches'];
+  played: PlayedRaw[];
 }
 interface Dashboard {
   counts: { teams: number; players: number; matches: number; analyzedMatches: number };
@@ -23,7 +27,13 @@ interface Dashboard {
 
 export function DashboardPage() {
   const { user, canEdit } = useAuth();
-  const { data, error, isLoading } = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<Dashboard>('/dashboard'), refetchInterval: 30_000 });
+  const q = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<DashboardRaw>('/dashboard'), refetchInterval: 30_000 });
+  const { error, isLoading } = q;
+  const data = useMemo<Dashboard | undefined>(() => {
+    if (!q.data) return undefined;
+    const { played, ...rest } = q.data;
+    return { ...rest, ...summarize(played, rest.currentSeason?.id ?? null) };
+  }, [q.data]);
   const first = user?.displayName.split(' ')[0] ?? '';
 
   const steps = data && [

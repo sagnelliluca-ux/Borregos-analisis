@@ -7,6 +7,7 @@ import { tx } from '../db.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { OP_COLS, toOp, type LiveHub } from '../lib/hub.js';
 import { MATCH_COLS, MATCH_FROM } from './matches.js';
+import { log } from '../lib/activity.js';
 
 const SESSION_HOURS = 24;
 const id = z.string().uuid();
@@ -193,6 +194,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     if (dev.rows[0].revoked_at) throw new HttpError(403, 'El organizador quitó este dispositivo del partido');
     const expiresIn = Math.max(60, Math.floor((new Date(s.expires_at).getTime() - Date.now()) / 1000));
     const token = app.jwt.sign({ typ: 'device', mid: s.match_id, did: b.deviceId, org: s.org_id }, { expiresIn });
+    log('info', 'live', `Dispositivo unido: «${b.label}» (${b.kind})`);
     return { token, matchId: s.match_id, expiresAt: s.expires_at };
   });
 

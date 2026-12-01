@@ -9,6 +9,7 @@ around a single append-only match event log from which every statistic is derive
 - Architecture, schema, workflows, risks and roadmap: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Phase progress: [`docs/PHASE-1.md`](docs/PHASE-1.md)
 - Sistema de diseño y logo oficial: [`docs/DESIGN-SYSTEM.md`](docs/DESIGN-SYSTEM.md)
+- **Aplicación de Windows (un solo .exe)**: [`docs/WINDOWS-APP.md`](docs/WINDOWS-APP.md) — compilar con `scripts/build-windows.sh`
 
 ## Layout
 
@@ -17,6 +18,7 @@ around a single append-only match event log from which every statistic is derive
 | `packages/domain` | Pure TypeScript volleyball rules shared by server and browser (positions, lineup validation, rotation). |
 | `apps/api` | Fastify + PostgreSQL API. SQL migrations in `apps/api/migrations`. |
 | `apps/web` | React + Vite single-page app (dark analytics UI). |
+| `apps/desktop` | Windows app: Tauri 2 window + Rust/SQLite local server, one `.exe`. |
 | `e2e` | Browser end-to-end smoke tests (Playwright). |
 
 ## Run locally

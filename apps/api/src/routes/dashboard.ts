@@ -1,16 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { DEFAULT_DICTIONARY, replay, type CodingDictionary, type MatchOp } from '@volleyscope/domain';
-
-interface MatchSummary {
-  id: string; scheduledAt: string; competition: string | null; status: string;
-  homeName: string; awayName: string; homeShort: string; awayShort: string; homeColor: string; awayColor: string;
-  homeOwn: boolean; awayOwn: boolean;
-  setsWon: { H: number; A: number }; sets: { H: number; A: number }[]; phase: string;
-}
+import type { MatchOp } from '@volleyscope/domain';
 
 /**
- * Dashboard aggregates. Every number is a direct query over stored records or a replay
- * of the match event log with the shared reducer — nothing is estimated or cached.
+ * Dashboard aggregates. Every number is a direct query over stored records; match results are
+ * replayed from the event logs by the client with the shared reducer — nothing is estimated or cached.
  */
 export default async function dashboardRoutes(app: FastifyInstance) {
   app.get('/', async (req) => {
@@ -53,6 +46,7 @@ export default async function dashboardRoutes(app: FastifyInstance) {
       ),
     ]);
 
+    // Results are replayed on the client from the event logs (same reducer as every device).
     const ids = played.rows.map((r) => r.id);
     const ops = ids.length
       ? (await app.db.query(
@@ -67,42 +61,14 @@ export default async function dashboardRoutes(app: FastifyInstance) {
       list.push({ id: o.id, deviceId: o.deviceId, deviceSeq: o.deviceSeq, payload: o.payload, serverSeq: o.serverSeq, createdAt: new Date(o.createdAt).toISOString() });
       byMatch.set(o.match_id, list);
     }
-
-    const summaries: (MatchSummary & { seasonId: string | null })[] = played.rows.map((m) => {
-      const s = replay(byMatch.get(m.id) ?? [], (m.dictionary as CodingDictionary) ?? DEFAULT_DICTIONARY,
-        { bestOf: m.best_of, setPoints: m.set_points, tiebreakPoints: m.tiebreak_points });
-      return {
-        id: m.id, scheduledAt: m.scheduledAt, competition: m.competition, status: m.status, seasonId: m.seasonId,
-        homeName: m.homeName, awayName: m.awayName, homeShort: m.homeShort, awayShort: m.awayShort,
-        homeColor: m.homeColor, awayColor: m.awayColor, homeOwn: m.homeOwn, awayOwn: m.awayOwn,
-        setsWon: s.setsWon, sets: s.sets.map((x) => x.score), phase: s.phase,
-      };
-    });
-
-    // Season record of own teams: only finished matches between an own team and an opponent.
-    const cur = season.rows[0];
-    const record = { played: 0, won: 0, lost: 0, setsWon: 0, setsLost: 0, pointsWon: 0, pointsLost: 0 };
-    for (const m of summaries) {
-      if (m.status !== 'finished' || m.homeOwn === m.awayOwn) continue;
-      if (cur && m.seasonId && m.seasonId !== cur.id) continue;
-      const us = m.homeOwn ? 'H' : 'A';
-      const them = us === 'H' ? 'A' : 'H';
-      record.played++;
-      if (m.setsWon[us] > m.setsWon[them]) record.won++; else if (m.setsWon[them] > m.setsWon[us]) record.lost++;
-      record.setsWon += m.setsWon[us];
-      record.setsLost += m.setsWon[them];
-      for (const set of m.sets) { record.pointsWon += set[us]; record.pointsLost += set[them]; }
-    }
-
-    const strip = ({ seasonId: _s, ...rest }: MatchSummary & { seasonId: string | null }) => rest;
     return {
       counts: counts.rows[0],
-      currentSeason: cur ?? null,
+      currentSeason: season.rows[0] ?? null,
       teams: teams.rows,
       upcomingMatches: upcoming.rows,
-      liveMatches: summaries.filter((m) => m.status === 'live').slice(0, 3).map(strip),
-      recentMatches: summaries.filter((m) => m.status === 'finished').slice(0, 6).map(strip),
-      seasonRecord: record,
+      played: played.rows.map(({ best_of, set_points, tiebreak_points, ...m }) => ({
+        ...m, bestOf: best_of, setPoints: set_points, tiebreakPoints: tiebreak_points, ops: byMatch.get(m.id) ?? [],
+      })),
     };
   });
 }

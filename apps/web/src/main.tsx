@@ -20,6 +20,7 @@ import { MatchesPage } from './pages/MatchesPage';
 import { LiveMatchPage } from './pages/LiveMatchPage';
 import { JoinPage } from './pages/JoinPage';
 import { ScoutController } from './pages/ScoutController';
+import { SystemPage } from './pages/SystemPage';
 import './styles.css';
 
 applyTheme();
@@ -54,6 +55,7 @@ function Root() {
           <Route path="matches" element={<MatchesPage />} />
           <Route path="matches/:id/live" element={<LiveMatchPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route path="system" element={<SystemPage />} />
           <Route path="*" element={<div className="page"><h1>Página no encontrada</h1><Link className="link" to="/">Volver al inicio</Link></div>} />
         </Route>
       </Routes>

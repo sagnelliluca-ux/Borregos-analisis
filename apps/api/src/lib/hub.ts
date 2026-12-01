@@ -91,6 +91,13 @@ export class LiveHub {
     return [...seen.values()];
   }
 
+  /** Every open connection, for the System Control Center. */
+  allDevices() {
+    const out: { matchId: string; deviceId: string; label: string; kind: string; connectedAt: string; matchName: null }[] = [];
+    for (const [matchId, set] of this.conns) for (const c of set) out.push({ matchId, deviceId: c.device.id, label: c.device.label, kind: c.device.kind, connectedAt: c.connectedAt, matchName: null });
+    return out;
+  }
+
   broadcastPresence(matchId: string) {
     this.send(matchId, { type: 'presence', devices: this.connected(matchId) });
   }

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
+import { log } from './activity.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
@@ -34,6 +35,7 @@ export function registerErrorHandler(app: FastifyInstance) {
       return reply.status(err.statusCode).send({ error: err.message });
     }
     req.log.error(err);
+    log('error', 'http', `${req.method} ${req.url} → 500: ${err.message ?? err}`);
     return reply.status(500).send({ error: 'Error interno del servidor' });
   });
 }

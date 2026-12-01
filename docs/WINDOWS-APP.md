@@ -1,0 +1,64 @@
+# Borregos Performance para Windows — `Release/BorregosPerformance.exe`
+
+Un único archivo (≈13 MB). Doble clic y se abre la aplicación: sin instalador, sin servicios que iniciar,
+sin terminal, sin dependencias que instalar.
+
+## Qué hay dentro del ejecutable
+
+| Pieza | Tecnología | Nota |
+|---|---|---|
+| Ventana nativa | Tauri 2 + Microsoft Edge WebView2 | El cargador de WebView2 va enlazado dentro del .exe (no hay `WebView2Loader.dll` aparte) |
+| Interfaz | La app React existente, incrustada | Misma interfaz que la versión web |
+| Servidor local | Rust (axum): HTTP + WebSocket | Mismo contrato de API que el servidor Node; es lo que usan los móviles/iPad por la Wi-Fi |
+| Base de datos | SQLite integrado (modo WAL) | Sin instalar nada |
+| Centro de control | CPU/RAM vía Win32, estado de BD, servicios, red, dispositivos, errores y registro | Solo mide cuando la página está abierta |
+
+Solo depende de DLL que trae Windows 10/11 (kernel32, user32, ws2_32, ole32, iphlpapi…).
+
+## Al abrirlo
+1. Crea/abre `%LOCALAPPDATA%\BorregosPerformance\` (base de datos `borregos.db`, `logs\`, `brand\`, clave de sesión).
+2. Migra la base de datos si hace falta.
+3. Arranca el servidor local (puerto 4317; si está ocupado, otro libre) y comprueba que responde.
+4. Abre la ventana. En el primer arranque, **Windows Firewall** preguntará si permite la conexión:
+   acepta en **redes privadas** para que el móvil y el iPad puedan conectarse.
+
+Una segunda doble-clic no abre otra copia: enfoca la ventana existente.
+Al cerrar la ventana principal se desconectan los dispositivos, se detiene el servidor y se consolida la base de datos.
+
+## Datos
+- Todo en `%LOCALAPPDATA%\BorregosPerformance\`, nunca dentro del .exe: actualizar el .exe no toca los datos.
+- Copia de seguridad: copiar esa carpeta con la aplicación cerrada.
+- Logo oficial sin recompilar: poner `logo.svg`/`logo.png` (y opcional `logo-on-dark.*`) en `...\BorregosPerformance\brand\`.
+
+## Requisitos
+- Windows 10 u 11 de 64 bits con **Microsoft Edge WebView2 Runtime** (incluido en Windows 11 y en Windows 10
+  actualizado). Si falta, la app lo dice en español y se cierra sin tocar los datos.
+- El .exe no está firmado digitalmente: la primera vez **SmartScreen** puede mostrar «Windows protegió su PC»
+  → «Más información» → «Ejecutar de todas formas». Para evitarlo hay que firmarlo con un certificado de firma de código.
+
+## Cómo se compiló
+`scripts/build-windows.sh` (Linux): compila la web, exporta el diccionario de codificación y compila
+`apps/desktop` para `x86_64-pc-windows-gnu` con MinGW-w64. Detalle técnico: Microsoft solo publica el cargador
+estático de WebView2 para MSVC; `apps/desktop/vendor/webview2-com-sys` lo enlaza con MinGW aportando un pequeño
+shim con las piezas del runtime de C++ de MSVC que necesita (`msvc_shim.c`).
+
+## Pruebas realizadas
+| Prueba | Dónde | Resultado |
+|---|---|---|
+| Contrato de API (64 comprobaciones: auth, roles, aislamiento, reglas de plantilla, idempotencia, suplantación, límite de intentos, revocación, WebSocket, centro de control) | .exe de Windows bajo Wine · servidor Rust nativo · servidor Node (referencia) | ✔ en los tres |
+| E2E gestión (registro, temporada, equipo, 8 jugadores, dorsal duplicado, alineación) | .exe bajo Wine | ✔ |
+| E2E en vivo con ordenador + iPhone + iPad (QR, código, sin conexión, deshacer, espejo, duplicados, cierre de sesión) | .exe bajo Wine | ✔ (84 ms móvil → ordenador) |
+| Registrar partido → **cierre forzado (kill -9)** → reabrir → datos y sesión intactos | .exe bajo Wine | ✔ |
+| Datos en `C:\users\…\AppData\Local\BorregosPerformance` | .exe bajo Wine | ✔ |
+| Segunda copia no abre otro servidor | .exe bajo Wine | ✔ |
+| Sin WebView2 → aviso en español y salida limpia | .exe bajo Wine (captura) | ✔ |
+| Ventana: abre la interfaz, 2.ª instancia enfoca, «Abrir controlador» abre otra ventana de la app, enlaces externos bloqueados, cerrar → apagado ordenado | Mismo código con WebKitGTK (Linux) | ✔ |
+| Reposo del motor (servidor + BD) | Linux nativo | 7 MB RAM, 0 % CPU, 3 hilos |
+
+**No probado en un Windows real con WebView2**: el entorno de compilación no tiene Windows y Wine no incluye
+WebView2. El primer arranque en un PC con Windows es la prueba que falta (ventana WebView2, cortafuegos, SmartScreen).
+
+## Lo que no existe todavía
+Análisis de video, sincronización video–estadísticas, búsqueda de jugadas por video, informes PDF/CSV y análisis
+de rotaciones/táctico **no forman parte de la aplicación** (no existían en la versión web), así que no se pudieron
+«mantener» ni probar («reproducir un video» no es posible). El Centro de control lo indica en la tarjeta de Video.

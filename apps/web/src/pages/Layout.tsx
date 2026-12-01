@@ -11,6 +11,7 @@ const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: '/matches', label: 'Partidos', icon: 'matches' },
   { to: '/teams', label: 'Equipos', icon: 'teams' },
   { to: '/players', label: 'Jugadores', icon: 'players' },
+  { to: '/system', label: 'Centro de control', icon: 'pulse' },
   { to: '/settings', label: 'Ajustes', icon: 'settings' },
 ];
 

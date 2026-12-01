@@ -18,6 +18,7 @@ import dashboardRoutes from './routes/dashboard.js';
 import matchRoutes from './routes/matches.js';
 import liveRoutes from './routes/live.js';
 import { LiveHub } from './lib/hub.js';
+import systemRoutes from './routes/system.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -90,6 +91,7 @@ export async function buildApp(opts: AppOptions) {
     await secured.register(playerRoutes, { prefix: '/players' });
     await secured.register(dashboardRoutes, { prefix: '/dashboard' });
     await secured.register(matchRoutes, { prefix: '/matches' });
+    await secured.register(systemRoutes, { prefix: '/system', hub });
   }, { prefix: '/api' });
   // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
   await app.register(liveRoutes, { prefix: '/api/live', hub });

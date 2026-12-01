@@ -3,3 +3,8 @@ dist
 .env
 *.log
 test-results
+
+# Desktop build outputs
+apps/desktop/target
+Release/
+apps/desktop/gen

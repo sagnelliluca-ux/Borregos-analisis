@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Borregos Performance",
+  "version": "1.0.0",
+  "identifier": "mx.borregos.performance",
+  "build": { "frontendDist": "../web/dist" },
+  "app": { "windows": [], "security": { "csp": null } },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "publisher": "Borregos Monterrey",
+    "copyright": "Borregos Monterrey",
+    "shortDescription": "Análisis y scouting de voleibol"
+  }
+}
