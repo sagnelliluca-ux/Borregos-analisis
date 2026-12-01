@@ -6,5 +6,5 @@ test-results
 
 # Desktop build outputs
 apps/desktop/target
-Release/
 apps/desktop/gen
+# Release/ holds the distributable BorregosPerformance.exe (tracked on purpose)
