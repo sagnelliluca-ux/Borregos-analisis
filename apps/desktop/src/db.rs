@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type Db = Arc<Mutex<Connection>>;
 
-const SCHEMA: &str = include_str!("../assets/schema.sql");
-pub const SCHEMA_VERSION: i64 = 1;
+/// Ordered migrations; PRAGMA user_version records how many have been applied.
+const MIGRATIONS: &[&str] = &[include_str!("../assets/schema.sql"), include_str!("../assets/schema_v2.sql")];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(
@@ -29,10 +29,10 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if v < SCHEMA_VERSION {
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(v.max(0) as usize) {
         conn.execute_batch("BEGIN")?;
-        conn.execute_batch(SCHEMA)?;
-        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        conn.execute_batch(sql)?;
+        conn.execute_batch(&format!("PRAGMA user_version = {}; COMMIT;", i + 1))?;
     }
     Ok(())
 }

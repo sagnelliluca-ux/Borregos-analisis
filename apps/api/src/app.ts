@@ -5,7 +5,6 @@ import jwt from '@fastify/jwt';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
-import path from 'node:path';
 import type pg from 'pg';
 import authPlugin, { SESSION_COOKIE } from './lib/auth.js';
 import { registerErrorHandler } from './lib/errors.js';
@@ -19,6 +18,9 @@ import matchRoutes from './routes/matches.js';
 import liveRoutes from './routes/live.js';
 import { LiveHub } from './lib/hub.js';
 import systemRoutes from './routes/system.js';
+import videoRoutes from './routes/video.js';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -34,6 +36,8 @@ export interface AppOptions {
   logger?: boolean;
   /** Connection string for the realtime LISTEN connection. Without it, live push is disabled. */
   databaseUrl?: string;
+  /** Where uploaded videos and exports are stored. */
+  dataDir?: string;
   /** Built web app to serve from the same origin (one process/port for the whole venue setup). */
   webDist?: string;
   /** Source folder of brand assets (used in development, before a build copies them). */
@@ -59,7 +63,9 @@ export async function buildApp(opts: AppOptions) {
   // which a cross-site HTML form cannot send without a CORS preflight.
   app.addHook('preHandler', async (req, reply) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.body !== undefined) {
-      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+      const type = String(req.headers['content-type'] ?? '');
+      const videoChunk = type.startsWith('application/octet-stream') && /^\/api\/videos\/[^/]+\/content(\?|$)/.test(req.url);
+      if (!type.startsWith('application/json') && !videoChunk) {
         return reply.status(415).send({ error: 'Se requiere un cuerpo JSON' });
       }
     }
@@ -93,6 +99,8 @@ export async function buildApp(opts: AppOptions) {
     await secured.register(matchRoutes, { prefix: '/matches' });
     await secured.register(systemRoutes, { prefix: '/system', hub });
   }, { prefix: '/api' });
+  // Video analysis: authenticates per request (staff session or a device joined to that match).
+  await app.register(videoRoutes, { prefix: '/api', dataDir: opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data') });
   // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
   await app.register(liveRoutes, { prefix: '/api/live', hub });
 

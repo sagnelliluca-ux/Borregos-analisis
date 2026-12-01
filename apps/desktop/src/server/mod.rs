@@ -12,6 +12,8 @@ mod matches;
 pub mod live;
 mod system;
 mod lineup;
+mod media;
+mod video;
 
 use crate::db::{self, Db};
 use axum::{
@@ -56,6 +58,7 @@ pub fn router(state: St) -> Router {
         .nest("/matches", matches::routes())
         .nest("/live", live::routes())
         .nest("/system", system::routes())
+        .merge(video::routes())
         .fallback(|| async { ApiError::new(404, "No encontrado") });
     Router::new()
         .nest("/api", api)
@@ -85,8 +88,12 @@ async fn json_only(req: Request, next: Next) -> Response {
     let mutating = matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
     let has_body = req.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).map_or(false, |v| v != "0")
         || req.headers().contains_key(header::TRANSFER_ENCODING);
-    let is_json = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map_or(false, |v| v.starts_with("application/json"));
-    if mutating && has_body && !is_json {
+    let ctype = req.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let is_json = ctype.starts_with("application/json");
+    // Raw video chunks are accepted only on the upload route.
+    let path = req.uri().path();
+    let video_chunk = ctype.starts_with("application/octet-stream") && path.starts_with("/api/videos/") && path.ends_with("/content");
+    if mutating && has_body && !is_json && !video_chunk {
         return ApiError::new(415, "Se requiere un cuerpo JSON").into_response();
     }
     next.run(req).await
