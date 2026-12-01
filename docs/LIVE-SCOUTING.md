@@ -17,6 +17,20 @@ Ajustes del controlador (⚙): pedir o no confirmación; qué detalles pedir (zo
 tipo, bloqueadores). Todos desactivados por defecto para máxima velocidad. La dirección se deriva de
 origen → destino; la rotación se calcula sola a partir de la alineación y del marcador.
 
+## Cambio automático de equipo (un solo dispositivo para ambos equipos)
+Activado por defecto (Ajustes del controlador → «Cambio automático de equipo»). El controlador deduce la siguiente
+acción de los eventos ya registrados (`expectedNext` en `packages/domain/src/flow.ts`), así que todos los
+dispositivos coinciden y «Deshacer» devuelve el flujo al paso anterior:
+- Saque del equipo que tiene el saque (solo SAQUE disponible).
+- Saque normal → el otro equipo, solo RECEPCIÓN: tras saque positivo solo Positiva/Negativa; tras saque
+  «permite organizar» Perfecta/Positiva/Negativa (nunca Error).
+- **Ace** → el otro equipo, RECEPCIÓN con «Error» fijo: solo se elige el jugador; el punto se cuenta una vez.
+- **Error de saque** → punto al rival y queda listo el saque del rival.
+- Rally: recepción/defensa → colocación/ataque del mismo equipo → ataque → bloqueo/defensa del otro; ataque
+  bloqueado → «Bloqueo punto» del otro equipo (espejo). Al terminar el rally saca quien ganó el punto.
+- Tocar el otro equipo en la barra superior sale de la secuencia (todas las acciones); «Volver a …» la recupera.
+  «Omitir» salta el complemento del ace/bloqueo. Si cada dispositivo registra un solo equipo, desactiva la opción.
+
 ## Arquitectura
 
 ```

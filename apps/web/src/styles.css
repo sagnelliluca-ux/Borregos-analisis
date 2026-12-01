@@ -722,3 +722,12 @@ a.ritem.ritem-main { padding: 8px 10px; }
   .sync-summary { grid-template-columns: 1fr; }
   .vplayer-controls button { min-width: 32px; padding: 0 4px; }
 }
+
+/* Automatic rally flow (controller) */
+.flow-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 var(--space-4); padding: 10px 14px; border-radius: 14px;
+  background: color-mix(in srgb, var(--team, var(--accent)) 12%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--team, var(--accent)) 35%, transparent); font-size: 15px; }
+.flow-banner b { font-weight: 700; }
+.flow-banner.off { background: var(--bg-elev-2); border-color: var(--border); color: var(--text-dim); }
+.flow-banner .chip { min-height: 34px; padding: 0 14px; font-size: 14px; }
+.skill-btn.expected:not(:disabled) { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent-text); }
+.result-btn:disabled { opacity: 0.3; cursor: not-allowed; }

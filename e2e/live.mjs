@@ -105,6 +105,12 @@ const until = async (fn, label, ms = 5000) => {
   while (!(await fn())) { if (Date.now() > end) throw new Error('timeout: ' + label); await new Promise((r) => setTimeout(r, 50)); }
 };
 
+// Here each device scouts one team, so both turn off the automatic team switch (covered by e2e/flow.mjs).
+for (const d of [phone, ipad]) {
+  await d.getByRole('button', { name: 'Ajustes' }).click();
+  await d.getByRole('switch', { name: 'Cambio automático de equipo' }).uncheck();
+  await d.getByRole('button', { name: 'Listo' }).click();
+}
 // Phone, portrait: one step per screen. #1 Vega → SAQUE → Ace → REGISTRAR.
 await shot(phone, 'live-02-phone-players');
 await phone.getByRole('button', { name: /^1 Carlos Vega/ }).click();

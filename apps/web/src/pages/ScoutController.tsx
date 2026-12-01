@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  SLOTS, findEvaluation, findSkill, other, rotationOf,
+  SLOTS, expectedNext, findEvaluation, findSkill, other, rotationOf,
   type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type Side, type SkillDef,
 } from '@volleyscope/domain';
 import { deviceToken, clearDeviceToken, defaultDeviceLabel } from '../lib/live/device';
@@ -13,9 +13,9 @@ import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
 
 type Step = 'player' | 'skill' | 'result' | 'extras' | 'confirm';
 interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
-interface Settings { confirm: boolean; ask: Record<ExtraKey, boolean> }
+interface Settings { confirm: boolean; auto: boolean; ask: Record<ExtraKey, boolean> }
 
-const DEFAULT_SETTINGS: Settings = { confirm: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
+const DEFAULT_SETTINGS: Settings = { confirm: true, auto: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
 const EXTRA_LABEL: Record<ExtraKey, string> = { startZone: 'Zona de origen', endZone: 'Zona de destino', type: 'Tipo', blockers: 'Bloqueadores' };
 
 function load<T>(key: string, fallback: T): T {
@@ -76,6 +76,27 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
 
   const set = state.sets[state.sets.length - 1];
   const canWrite = boot.you.canWrite;
+
+  // ───── Automatic flow: the next expected team/action comes from the recorded events ─────
+  const [skipped, setSkipped] = useState<string | null>(null);
+  const [override, setOverride] = useState<string | null>(null);
+  const rawExp = settings.auto ? expectedNext(state, boot.dictionary) : null;
+  const lastRallyId = state.rallies[state.rallies.length - 1]?.id ?? '';
+  const exp = rawExp?.mirror && skipped === lastRallyId && set
+    ? { side: set.servingSide, skills: ['serve'], mirror: false, reason: 'Saque' } as typeof rawExp
+    : rawExp;
+  const expKey = exp ? `${exp.side}|${exp.skills.join(',')}|${state.actions.length}|${state.rallies.length}|${exp.mirror}` : '';
+  const restricted = !!exp && exp.side === side;
+  const allowedSkill = (k: string) => !restricted || exp!.skills.includes(k);
+  const allowedEval = (k: string, e: string) => !restricted || !exp!.evaluations?.[k] || exp!.evaluations[k]!.includes(e);
+  const idle = step === 'player' && draft.playerId === undefined;
+  useEffect(() => {
+    if (!exp || !idle || override === expKey || exp.side === side) return;
+    setSideRaw(exp.side);
+    save(`vs.side.${matchId}`, { v: exp.side });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expKey, idle]);
+  const manualSide = (s: Side) => { setOverride(expKey); setSide(s); };
   const skill = draft.skill ? findSkill(boot.dictionary, draft.skill) : undefined;
   const askExtras = (s?: SkillDef) => (s?.extras ?? []).filter((k) => settings.ask[k] && (k !== 'type' || s?.types?.length));
 
@@ -103,15 +124,27 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     reset();
   }
 
-  function pickPlayer(id: string | null) { setDraft({ playerId: id, extras: {} }); setStep('skill'); }
-  function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
-  function pickResult(e: EvaluationDef) {
-    const next = { ...draft, evaluation: e.code };
+  function pickPlayer(id: string | null) {
+    // Only one possible action (e.g. the reception after a serve): skip straight to its result.
+    if (restricted && exp!.skills.length === 1) {
+      const s = findSkill(boot.dictionary, exp!.skills[0]!);
+      if (s) {
+        const evals = s.evaluations.filter((e) => allowedEval(s.key, e.code));
+        if (evals.length === 1) { choose({ playerId: id, skill: s.key, extras: {} }, s, evals[0]!); return; }
+        setDraft({ playerId: id, skill: s.key, extras: {} }); setStep('result'); return;
+      }
+    }
+    setDraft({ playerId: id, extras: {} }); setStep('skill');
+  }
+  function choose(base: Draft, s: SkillDef | undefined, e: EvaluationDef) {
+    const next = { ...base, evaluation: e.code };
     setDraft(next);
-    if (askExtras(skill).length) setStep('extras');
+    if (askExtras(s).length) setStep('extras');
     else if (settings.confirm) setStep('confirm');
     else void register(next);
   }
+  function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
+  function pickResult(e: EvaluationDef) { choose(draft, skill, e); }
   function back() {
     if (step === 'confirm') setStep(askExtras(skill).length ? 'extras' : 'result');
     else if (step === 'extras') setStep('result');
@@ -150,7 +183,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
       </div>
       <div className="side-toggle" role="group" aria-label="Equipo que registras">
         {(['H', 'A'] as const).map((s) => (
-          <button key={s} className={side === s ? 'on' : ''} style={{ ['--team' as string]: teamColor(boot, s) }} onClick={() => setSide(s)} aria-pressed={side === s}>
+          <button key={s} className={side === s ? 'on' : ''} style={{ ['--team' as string]: teamColor(boot, s) }} onClick={() => manualSide(s)} aria-pressed={side === s}>
             {teamShort(boot, s)}
           </button>
         ))}
@@ -181,6 +214,20 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   } else {
     body = (
       <>
+        {exp && (
+          <div className={`flow-banner ${restricted ? '' : 'off'}`} data-testid="flow-banner" style={{ ['--team' as string]: teamColor(boot, exp.side) }}>
+            {restricted ? (
+              <span>Ahora: <b>{exp.skills.map((k) => findSkill(boot.dictionary, k)?.label ?? k).join(' / ')}</b> de <b>{teamShort(boot, exp.side)}</b>
+                {exp.evaluations && Object.values(exp.evaluations)[0]?.length === 1 && <> · <b>{findEvaluation(boot.dictionary, exp.skills[0]!, Object.values(exp.evaluations)[0]![0]!)?.label}</b> (elige solo el jugador)</>}
+              </span>
+            ) : (
+              <span>Fuera de la secuencia: le toca a <b>{teamShort(boot, exp.side)}</b> ({exp.reason.toLowerCase()}). Todas las acciones disponibles.</span>
+            )}
+            <span style={{ flex: 1 }} />
+            {exp.mirror && <button className="chip" onClick={() => setSkipped(lastRallyId)}>Omitir</button>}
+            {!restricted && <button className="chip" onClick={() => { setOverride(null); setSide(exp.side); }}>Volver a {teamShort(boot, exp.side)}</button>}
+          </div>
+        )}
         {!wide && (
           <div className="scout-crumbs">
             {step !== 'player' && <button className="back" onClick={back}>‹ Atrás</button>}
@@ -199,7 +246,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
               <div className="scout-col-title">2 · Acción</div>
               <div className={`big-grid ${wide ? '' : 'two'}`} style={wide ? { gridTemplateColumns: '1fr 1fr' } : undefined}>
                 {boot.dictionary.skills.map((s) => (
-                  <button key={s.key} className={`big-btn skill-btn ${draft.skill === s.key ? 'selected' : ''}`} disabled={draft.playerId === undefined} onClick={() => pickSkill(s)}>
+                  <button key={s.key} className={`big-btn skill-btn ${draft.skill === s.key ? 'selected' : ''} ${restricted && allowedSkill(s.key) ? 'expected' : ''}`} disabled={draft.playerId === undefined || !allowedSkill(s.key)} onClick={() => pickSkill(s)}>
                     {s.label.toUpperCase()}
                   </button>
                 ))}
@@ -214,7 +261,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
                   {!skill ? <div className="faint" style={{ padding: 8 }}>Elige jugador y acción.</div> : (
                     <div className="big-grid" style={{ gridTemplateColumns: '1fr' }}>
                       {skill.evaluations.map((e) => (
-                        <button key={e.code} className={`big-btn result-btn tone-${e.tone} ${draft.evaluation === e.code ? 'selected' : ''}`} onClick={() => pickResult(e)}>
+                        <button key={e.code} className={`big-btn result-btn tone-${e.tone} ${draft.evaluation === e.code ? 'selected' : ''}`} disabled={!allowedEval(skill.key, e.code)} onClick={() => pickResult(e)}>
                           <span className="label">{e.label}</span>
                           <span className="sub">{e.outcome === 'point' ? `+1 ${teamShort(boot, side)}` : e.outcome === 'error' ? `+1 ${teamShort(boot, other(side))}` : 'sigue el rally'}</span>
                         </button>
@@ -350,6 +397,8 @@ function SettingsSheet({ settings, onChange, onClose, boot, presence }: { settin
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>{boot.match.homeName} – {boot.match.awayName} · {presence} dispositivo{presence === 1 ? '' : 's'} conectado{presence === 1 ? '' : 's'}</p>
         <div className="toggle-row"><span>Pedir confirmación («Registrar acción»)</span>
           <Switch label="Pedir confirmación" checked={settings.confirm} onChange={(v) => onChange({ ...settings, confirm: v })} /></div>
+        <div className="toggle-row"><span>Cambio automático de equipo (saque → recepción del rival…)</span>
+          <Switch label="Cambio automático de equipo" checked={settings.auto} onChange={(v) => onChange({ ...settings, auto: v })} /></div>
         <h3 style={{ marginTop: 8 }}>Detalles opcionales a pedir</h3>
         {(Object.keys(EXTRA_LABEL) as ExtraKey[]).map((k) => (
           <div key={k} className="toggle-row"><span>{EXTRA_LABEL[k]}</span>
