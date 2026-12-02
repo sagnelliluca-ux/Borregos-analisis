@@ -91,4 +91,19 @@ rendimiento por fundamento (ataque, bloqueo, saque con intentos y los 3 mejores)
 mejores anotadores. Se calcula con `buildMatchReport` (`packages/domain/src/report.ts`) a partir del mismo
 registro de eventos que el marcador, así que los totales siempre coinciden. Un error de recepción registrado
 solo cuenta como ace del sacador y un ataque bloqueado como punto de bloqueo (criterio FIVB).
-«Imprimir / Guardar PDF» lo imprime en una sola página.
+«Imprimir / Guardar PDF» lo imprime en A4.
+
+El reporte tiene dos hojas: **P-2** (resultado) y **P-3 Estadísticas por jugador**, con S1–S5 (posición
+inicial por set, * = entró de cambio o como líbero), Puntos (Tot, BP, Ratio), Saque (Tot, Err, Ace, Ef%),
+Recepción (Tot, Err, Pos%, Perf%), Ataque (Tot, Err, Blq, Pto, Pto%, Ef%), Bloqueo (Pts, Toq+) y Otros
+(Def, Asist), más la **tendencia de saque y remate** de cada equipo (flechas y % por zona de caída). Arriba se
+elige **Partido**, **Set 1…N** o **Todo** (partido y cada set, una hoja tras otra). Fórmulas en la leyenda de
+la hoja.
+
+## Direcciones de saque y remate
+
+Antes de cada set, en la pantalla de alineación, se elige si el controlador pide la **dirección del saque**
+y/o la **dirección del remate**. La opción viaja en el evento de inicio de set, así que todos los
+dispositivos la siguen. Desactivada, la valoración guarda al instante sin pedir flecha. Las tendencias se
+ven en **Análisis → Tendencias** (saque o remate, por equipo, con los filtros de jugador, rotación,
+valoración…) y en el reporte.

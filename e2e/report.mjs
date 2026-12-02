@@ -68,8 +68,13 @@ const seed = await page.evaluate(async (stamp) => {
     for (const w of seqPts) {
       const l = w === 'H' ? 'A' : 'H';
       const kind = r(10);
-      if (kind < 5) { op({ type: 'action', side: w, playerId: pick(hit[w]), skill: 'attack', evaluation: 'kill' }); }
-      else if (kind < 6) { op({ type: 'action', side: w, playerId: pick(hit[w]), skill: 'serve', evaluation: 'ace' }); op({ type: 'action', side: l, playerId: pick(hit[l]), skill: 'reception', evaluation: 'error' }, 1); }
+      const arrow = (deep) => ({ x1: 0.3 + r(40) / 100, y1: deep ? 0.95 : 0.55, x2: 0.15 + r(70) / 100, y2: 0.1 + r(35) / 100 });
+      if (kind < 5) {
+        // Set → kill (assist for the setter), the attack drawn.
+        op({ type: 'action', side: w, playerId: w === 'H' ? H[0] : A[0], skill: 'set', evaluation: 'positive' }, 3);
+        op({ type: 'action', side: w, playerId: pick(hit[w]), skill: 'attack', evaluation: 'kill', extras: { attack: arrow(false) } });
+      }
+      else if (kind < 6) { op({ type: 'action', side: w, playerId: pick(hit[w]), skill: 'serve', evaluation: 'ace', extras: { serve: arrow(true) } }); op({ type: 'action', side: l, playerId: pick(hit[l]), skill: 'reception', evaluation: 'error' }, 1); }
       else if (kind < 7) { op({ type: 'action', side: l, playerId: pick(hit[l]), skill: 'attack', evaluation: 'blocked' }); op({ type: 'action', side: w, playerId: pick(hit[w]), skill: 'block', evaluation: 'point' }, 1); }
       else if (kind < 9) { op({ type: 'action', side: l, playerId: pick(hit[l]), skill: 'attack', evaluation: 'error' }); }
       else { op({ type: 'action', side: l, playerId: pick(hit[l]), skill: 'serve', evaluation: 'error' }); }
@@ -138,13 +143,57 @@ if (startCells !== 6 * 4) fail('starting position cells ' + startCells);
 step('team sheet: starting positions per set, substitute #12 shown with the replaced #7, (C) and (L) marks, points by set');
 
 if (OUT) await rep.screenshot({ path: `${OUT}/report-sheet.png` });
-// Printable: exactly one A4 page.
-await page.emulateMedia({ media: 'print' });
-const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
-const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
-if (OUT) writeFileSync(`${OUT}/reporte-partido.pdf`, pdf);
-if (pages !== 1) fail('report must print on one A4 page, got ' + pages);
-step('prints on exactly one A4 page');
+
+// Sheet 2: box score per player (points, serve, reception, attack, block, other) + tendencies.
+const box = page.getByTestId('boxscore-H');
+await box.waitFor();
+const boxRows = await box.locator('tbody tr').evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll('td')].map((x) => x.textContent.trim())));
+const tot = boxRows.at(-1);
+if (tot[1] !== 'Total') fail('box score total row');
+// Columns after No, Name and S1..S4: Puntos Tot = first stat column.
+const nS = 5; // best of 5: S1..S5
+const ptsCol = 2 + nS;
+if (Number(tot[ptsCol]) !== g('Ataque').H + g('Bloqueo').H + g('Saque').H) fail(`box total points ${tot[ptsCol]} vs P-2 ${g('Ataque').H + g('Bloqueo').H + g('Saque').H}`);
+const bernal = boxRows.find((r) => r[1].startsWith('Bernal'));
+if (!(Number(bernal.at(-1)) > 0)) fail('setter should have assists: ' + bernal.join('|'));
+const starts = boxRows.find((r) => r[1].startsWith('Alvarado')).slice(2, 2 + 4);
+if (starts.join(',') !== '3,3,3,3') fail('S1..S4 starting positions ' + starts);
+if (boxRows.find((r) => r[1].startsWith('Treviño'))[2 + 2] !== '*') fail('substitute marked * in S3');
+step(`box score: Total points ${tot[ptsCol]} match the P-2 sheet; S1–S4 positions, * for substitutes, assists for the setter`);
+const arrowsServe = await page.getByTestId('tendency-H-serve').getByTestId('tendency-arrow').count();
+const arrowsAttack = await page.getByTestId('tendency-H-attack').getByTestId('tendency-arrow').count();
+if (!arrowsServe || !arrowsAttack) fail(`tendency arrows serve ${arrowsServe} attack ${arrowsAttack}`);
+const zoneSum = await page.getByTestId('tendency-H-attack').locator('[data-zone]').evaluateAll((z) => z.reduce((n, x) => n + Number(x.dataset.count), 0));
+if (zoneSum > arrowsAttack) fail('zone counts');
+if (OUT) await page.getByTestId('player-stats').screenshot({ path: `${OUT}/report-stats.png` });
+step(`tendencies: MTY ${arrowsServe} serves and ${arrowsAttack} attacks drawn, shaded by landing zone with %`);
+
+// Per set: Set 2 only.
+await page.getByTestId('report-scope').getByRole('button', { name: 'Set 2' }).click();
+await page.locator('[data-testid="match-report"][data-scope="2"]').waitFor();
+const s2 = await page.locator('.rp-sets tr.big').evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent.trim())));
+if (s2[0].length !== 4 || s2[0][2] !== String(seed.plan[1][1]) || s2[1][2] !== String(seed.plan[1][2])) fail('set 2 scope ' + JSON.stringify(s2));
+if (s2[1][1] !== '1' || s2[0][1] !== '0') fail('set 2 winner AGU ' + JSON.stringify(s2));
+step(`Set 2 view: only that set (MTY ${s2[0][2]} – AGU ${s2[1][2]}), its line-up, stats and tendencies`);
+
+// Printing: one match = 2 A4 pages; "Todo" = match + every set.
+const pagesOf = async () => {
+  await page.emulateMedia({ media: 'print' });
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+  await page.emulateMedia({ media: 'screen' });
+  return { pdf, n: (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length };
+};
+await page.getByTestId('report-scope').getByRole('button', { name: 'Partido' }).click();
+await page.locator('[data-testid="match-report"][data-scope="match"]').waitFor();
+const one = await pagesOf();
+if (OUT) writeFileSync(`${OUT}/reporte-partido.pdf`, one.pdf);
+if (one.n !== 2) fail('match report must print on 2 A4 pages, got ' + one.n);
+await page.getByTestId('report-scope').getByRole('button', { name: 'Todo' }).click();
+await page.locator('[data-testid="match-report"]').nth(4).waitFor();
+const all = await pagesOf();
+if (OUT) writeFileSync(`${OUT}/reporte-completo-por-sets.pdf`, all.pdf);
+if (all.n !== 10) fail('match + 4 sets must print on 10 pages, got ' + all.n);
+step('prints: match = 2 A4 pages (result + player stats); "Todo" = 10 pages (match + each set)');
 
 await browser.close();
 if (errors.length) { console.error('FAILED:\n' + errors.join('\n')); process.exit(1); }

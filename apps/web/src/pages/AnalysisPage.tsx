@@ -339,7 +339,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
           <div className="panel analysis-tabs">
             <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div className="tabs" role="tablist">
-                {([['results', `Resultados (${results.length})`], ['serves', 'Mapa de saques'], ['clips', `Clips (${lib.clips.filter((c) => A.videos.has(c.videoId)).length})`], ...(device ? [] : [['playlists', `Listas (${lib.playlists.length})`]]), ['sync', 'Sincronización'], ['compare', 'Comparar']] as [Tab, string][]).map(([k, l]) => (
+                {([['results', `Resultados (${results.length})`], ['serves', 'Tendencias'], ['clips', `Clips (${lib.clips.filter((c) => A.videos.has(c.videoId)).length})`], ...(device ? [] : [['playlists', `Listas (${lib.playlists.length})`]]), ['sync', 'Sincronización'], ['compare', 'Comparar']] as [Tab, string][]).map(([k, l]) => (
                   <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
                 ))}
               </div>

@@ -55,15 +55,19 @@ export function landingText(p: ServePath | null | undefined): string {
 
 /** Default serve start: behind the server's end line, on the right of the serving team (P1 side). */
 const DEFAULT_START = fromCourtMetres(8, 19.2);
+/** Default attack start: centre of the attacker's front zone (1.5 m from the net). */
+const ATTACK_START = fromCourtMetres(4.5, 10.5);
 
 /**
  * Draw the serve as an arrow: press where the serve starts and drag to where it lands (mouse, finger or
  * Apple Pencil). A single tap draws from the default service position. Draw again to correct it.
  */
-export function ServeDraw({ value, onChange, receiver, server, color, fill }: {
+export function ServeDraw({ value, onChange, receiver, server, color, fill, mode = 'serve' }: {
   value: ServePath | null; onChange: (p: ServePath | null) => void; receiver: string; server: string; color: string;
   /** Take all the remaining height of the column (controller arrow step). */
   fill?: boolean;
+  /** 'attack': drawn from the attacker's side of the net; a tap starts at the centre of the attack zone. */
+  mode?: 'serve' | 'attack';
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<ServePath | null>(null);
@@ -78,7 +82,7 @@ export function ServeDraw({ value, onChange, receiver, server, color, fill }: {
   const shown = live ?? value;
   return (
     <div className={`serve-draw ${fill ? 'fill' : ''}`} data-testid="serve-draw">
-      <ServeCourtSvg svgRef={svg} interactive label="Dibuja la dirección del saque" top={receiver} bottom={`${server} · saque`}
+      <ServeCourtSvg svgRef={svg} interactive label={mode === 'attack' ? 'Dibuja la dirección del remate' : 'Dibuja la dirección del saque'} top={receiver} bottom={`${server} · ${mode === 'attack' ? 'remate' : 'saque'}`}
         onPointer={{
           onPointerDown: (e) => { e.preventDefault(); svg.current!.setPointerCapture(e.pointerId); const p = pt(e); setLive({ x1: p.x, y1: p.y, x2: p.x, y2: p.y }); },
           onPointerMove: (e) => { if (!live) return; const p = pt(e); setLive({ ...live, x2: p.x, y2: p.y }); },
@@ -87,7 +91,8 @@ export function ServeDraw({ value, onChange, receiver, server, color, fill }: {
             const p = pt(e);
             const dist = Math.hypot((p.x - live.x1) * W, (p.y - live.y1) * L);
             // A tap (no drag) marks only the landing point, from the default service position.
-            const path = dist < 0.6 ? { x1: DEFAULT_START.x, y1: DEFAULT_START.y, x2: p.x, y2: p.y } : { ...live, x2: p.x, y2: p.y };
+            const st = mode === 'attack' ? ATTACK_START : DEFAULT_START;
+            const path = dist < 0.6 ? { x1: st.x, y1: st.y, x2: p.x, y2: p.y } : { ...live, x2: p.x, y2: p.y };
             setLive(null);
             onChange(normalizeServePath(path));
           },
@@ -96,8 +101,60 @@ export function ServeDraw({ value, onChange, receiver, server, color, fill }: {
         {shown && <ServeArrow p={shown} color={color} width={0.22} />}
       </ServeCourtSvg>
       <div className="serve-draw-bar">
-        <span data-testid="serve-landing">{value ? landingText(value) : 'Arrastra desde el saque hasta donde cae el balón (o toca el punto de caída)'}</span>
+        <span data-testid="serve-landing">{value ? landingText(value) : (mode === 'attack' ? 'Arrastra desde el remate hasta donde cae el balón (o toca el punto de caída)' : 'Arrastra desde el saque hasta donde cae el balón (o toca el punto de caída)')}</span>
         {value && <button type="button" className="chip" onClick={() => onChange(null)}>Borrar</button>}
+      </div>
+    </div>
+  );
+}
+
+export const TONE_COLOR: Record<string, string> = { great: '#30d158', good: '#64d2ff', neutral: '#ffffff', poor: '#ff9f0a', bad: '#ff453a' };
+const ZONE_RECT: Record<number, { x: number; y: number; w: number; h: number }> = {
+  1: { x: 0, y: 0, w: 3, h: 6 }, 6: { x: 3, y: 0, w: 3, h: 6 }, 5: { x: 6, y: 0, w: 3, h: 6 },
+  2: { x: 0, y: 6, w: 3, h: 3 }, 3: { x: 3, y: 6, w: 3, h: 3 }, 4: { x: 6, y: 6, w: 3, h: 3 },
+};
+
+/**
+ * Tendency: where a team serves or attacks. Each receiving zone is shaded by its share of the drawn
+ * arrows (with the %), the arrows on top, coloured by evaluation. Zones are seen from the receiving team.
+ */
+export function TendencyCourt({ paths, zones, label, top, bottom, onPick, arrows = true, testId }: {
+  paths: { path: ServePath; tone: string; id?: string; title?: string }[];
+  zones: Record<string, number>; label: string; top?: string; bottom?: string;
+  onPick?: (id: string) => void; arrows?: boolean; testId?: string;
+}) {
+  const total = Object.values(zones).reduce((a, b) => a + b, 0);
+  const pct = (n: number) => (total ? Math.round((n / total) * 100) : 0);
+  const max = Math.max(1, ...Object.entries(zones).filter(([k]) => /^\d$/.test(k)).map(([, v]) => v));
+  return (
+    <div className="tendency" data-testid={testId}>
+      <ServeCourtSvg label={label} top={top} bottom={bottom}>
+        {[1, 2, 3, 4, 5, 6].map((z) => {
+          const n = zones[String(z)] ?? 0;
+          const r = ZONE_RECT[z]!;
+          return (
+            <g key={z} data-zone={z} data-count={n}>
+              <rect x={SX + r.x} y={BK + r.y} width={r.w} height={r.h} fill="#ff9f0a" opacity={n ? 0.12 + 0.55 * (n / max) : 0} />
+              {n > 0 && (
+                <g transform={`translate(${SX + r.x + r.w / 2} ${BK + r.y + r.h / 2 + 0.5}) scale(0.01)`} style={{ pointerEvents: 'none' }}>
+                  <text textAnchor="middle" fontSize="120" fontWeight="800" fill="#fff" style={{ paintOrder: 'stroke' }} stroke="rgba(0,0,0,0.45)" strokeWidth="14">{pct(n)}%</text>
+                </g>
+              )}
+            </g>
+          );
+        })}
+        {arrows && paths.map((p, i) => (
+          <g key={p.id ?? i} onClick={p.id && onPick ? () => onPick(p.id!) : undefined} style={{ cursor: onPick ? 'pointer' : undefined }} data-testid="tendency-arrow">
+            <ServeArrow p={p.path} color={TONE_COLOR[p.tone] ?? '#fff'} width={0.12} opacity={0.85} title={p.title} />
+          </g>
+        ))}
+      </ServeCourtSvg>
+      <div className="tendency-legend">
+        {total ? <>
+          <span>{total} con dirección</span>
+          {(zones.out ?? 0) > 0 && <span>Fuera {pct(zones.out!)}%</span>}
+          {(zones.net ?? 0) > 0 && <span>Red {pct(zones.net!)}%</span>}
+        </> : <span>Sin direcciones registradas</span>}
       </div>
     </div>
   );

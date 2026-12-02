@@ -73,4 +73,41 @@ describe('match report (P-2 structure)', () => {
     expect(r.teams.H.bestScorers.length).toBeGreaterThan(0);
     expect(r.teams.H.bestScorers[0]!.won).toBeGreaterThanOrEqual(r.teams.H.bestScorers.at(-1)!.won);
   });
+
+  it('box score: points, break points, serve/reception/attack/block columns and assists', () => {
+    const rr = buildMatchReport(state, roster, { dict: D });
+    const h1 = rr.teams.H.rows.find((x) => x.playerId === 'H1')!;
+    expect(h1.box!.serve).toMatchObject({ sum: 2, ace: 1, err: 0 });
+    expect(h1.box!.points).toMatchObject({ sum: 1, bp: 1 }); // the ace came while H served
+    const h7 = rr.teams.H.rows.find((x) => x.playerId === 'H7')!;
+    expect(h7.box!.attack).toMatchObject({ sum: 1, kill: 1, killPct: 1, eff: 1 });
+    expect(h7.bp).toBe(0); // H was receiving
+    const h2 = rr.teams.H.rows.find((x) => x.playerId === 'H2')!;
+    expect(h2.box!.attack.blk).toBe(1);
+    expect(h2.box!.points.ratio).toBe(0); // blocked attack is not counted as an error in the ratio
+    expect(rr.teams.H.box!.points.sum).toBe(rr.teams.H.skills.attack.won + rr.teams.H.skills.block.won + rr.teams.H.skills.serve.won);
+  });
+
+  it('per-set scope: only that set, its score and its line-up', () => {
+    const s1 = buildMatchReport(state, roster, { dict: D, setNumber: 1 });
+    expect(s1.setNumber).toBe(1);
+    expect(s1.sets).toHaveLength(1);
+    expect(s1.teams.H.totalPoints).toBe(state.sets[0]!.score.H);
+    expect(s1.teams.H.rows.find((x) => x.playerId === 'H1')!.lineup).toEqual([{ kind: 'start', slot: 1 }]);
+  });
 });
+
+describe('assists and tendencies', () => {
+  it('counts an assist when a set is followed by a kill; collects drawn serve arrows by landing zone', () => {
+    const o2: MatchOp[] = [
+      op({ type: 'set.start', firstServe: 'A', lineups: { H: LH, A: LA } }, 0),
+      op({ type: 'action', side: 'A', playerId: 'A1', skill: 'serve', evaluation: 'neutral', extras: { serve: { x1: 0.7, y1: 0.95, x2: 0.2, y2: 0.2 } } }, 1),
+      act('H', 'H4', 'reception', 'positive', 1), act('H', 'H1', 'set', 'positive', 1), act('H', 'H2', 'attack', 'kill', 2),
+    ];
+    const st = replay(o2, D, RULES);
+    const rr = buildMatchReport(st, roster, { dict: D });
+    expect(rr.teams.H.rows.find((x) => x.playerId === 'H1')!.box!.other.assist).toBe(1);
+    expect(rr.teams.A.tendency.serve).toMatchObject({ drawn: 1, total: 1, zones: { '1': 1 } });
+  });
+});
+

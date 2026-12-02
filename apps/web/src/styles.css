@@ -19,7 +19,7 @@
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', 'Segoe UI', Roboto, system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter Variable', 'Segoe UI', Roboto, system-ui, sans-serif;
   --fs-large: 34px; --fs-title1: 28px; --fs-title2: 22px; --fs-title3: 18px;
-  --fs-body: 15px; --fs-callout: 14px; --fs-foot: 13px; --fs-caption: 12px;
+  --fs-body: 16px; --fs-callout: 15px; --fs-foot: 14px; --fs-caption: 13px;
 
   /* Space (4-pt grid) */
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
@@ -145,6 +145,11 @@ h3 { font-size: var(--fs-caption); font-weight: 600; letter-spacing: 0.06em; tex
 
 /* ════════ Shell ════════ */
 .shell { display: grid; grid-template-columns: 248px 1fr; height: 100%; }
+/* Larger reading size across the app (navigation, pages, tables): everything scales together.
+   The scouting controller and the printed report keep their own sizes. */
+:root { --ui-zoom: 1.1; }
+@media (max-width: 760px) { :root { --ui-zoom: 1.04; } }
+.shell { zoom: var(--ui-zoom); height: calc(100dvh / var(--ui-zoom)); }
 .sidebar {
   display: flex; flex-direction: column; padding: var(--space-5) var(--space-4) var(--space-4);
   background: var(--bg-elev); border-right: 1px solid var(--border);
@@ -946,4 +951,31 @@ a.ritem.ritem-main { padding: 8px 10px; }
   .rp-wrap { background: #fff; padding: 0; min-height: 0; }
   .rp-sheet { margin: 0; box-shadow: none; width: 210mm; height: 297mm; min-height: 0; overflow: hidden; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+.set-start-track .toggle-row { padding: 6px 0; }
+@media (min-width: 861px) { .set-start-track { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; } .set-start-track .lb-q-title { grid-column: 1 / -1; } }
+.tendency { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tendency .serve-court { max-height: none; }
+.tendency-legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); }
+.rp-toolbar .chips { margin-left: 8px; }
+.rp-boxscore th, .rp-boxscore td { padding: 0.35mm 0.6mm; font-size: 7.2pt; text-align: center; border-bottom: 0.5px solid #ccc; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-boxscore .lt { text-align: left; max-width: 24mm; overflow: hidden; text-overflow: ellipsis; }
+.rp-boxscore .no { text-align: right; width: 5mm; }
+.rp-boxscore .gs { border-left: 1px solid var(--ink); }
+.rp-boxscore thead tr:last-child th { border-bottom: 1px solid var(--ink); font-size: 6.8pt; }
+.rp-boxscore tr.grp th { border-bottom: 0; font-size: 7.4pt; }
+.rp-boxscore tr.tot td { font-weight: 700; border-top: 1px solid var(--ink); border-bottom: 0; }
+.rp-tend { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+.rp-tend-team { border: 1.2px solid var(--ink); padding: 2mm; }
+.rp-tend-title { font-weight: 700; font-size: 9pt; margin-bottom: 1.5mm; }
+.rp-tend-courts { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; }
+.rp-tend-k { font-weight: 700; font-size: 8pt; margin-bottom: 1mm; }
+.rp-tend-k span { font-weight: 400; color: #555; }
+.rp-tend .tendency .serve-court { max-height: 62mm; width: auto; margin: 0 auto; border-radius: 2mm; }
+.rp-tend .tendency-legend { font-size: 7pt; color: #444; justify-content: center; }
+.rp-sheet + .rp-sheet { margin-top: 18px; }
+@media print {
+  .rp-sheet { break-after: page; page-break-after: always; }
+  .rp-sheet:last-of-type { break-after: auto; page-break-after: auto; }
+  .rp-sheet + .rp-sheet { margin-top: 0; }
 }

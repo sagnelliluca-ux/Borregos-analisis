@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Switch } from './ui';
 import { LineupBuilder, draftFromLineup, draftIssues, draftToLineup, type LineupDraft } from './LineupBuilder';
-import { findEvaluation, findSkill, type OpPayload, type Side, type SideLineup, type MatchState } from '@volleyscope/domain';
+import { DEFAULT_TRACKING, findEvaluation, findSkill, type DirectionTracking, type OpPayload, type Side, type SideLineup, type MatchState } from '@volleyscope/domain';
 import type { SyncStatus } from '../lib/live/sync';
 import type { Bootstrap, RosterPlayer, TeamBoot } from '../lib/live/useLiveMatch';
 
@@ -77,12 +78,14 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
   const [tab, setTab] = useState<Side>(ownSide(boot));
   // The loser of the previous set serves first is not a rule; the coin toss decides set 1 and 5. Ask every time.
   const [first, setFirst] = useState<Side | null>(null);
+  // Directions to record in this set: chosen here, before the set, for every device.
+  const [track, setTrack] = useState<DirectionTracking>(() => state.sets[state.sets.length - 1]?.track ?? DEFAULT_TRACKING);
   if (!canWrite) return <div className="faint">Esperando a que se inicie el set {n}…</div>;
   const issues = { H: draftIssues(drafts.H), A: draftIssues(drafts.A) };
   const ready = !issues.H.length && !issues.A.length && !!first;
   const confirm = () => {
     if (!ready) return;
-    onStart({ type: 'set.start', firstServe: first!, lineups: { H: draftToLineup(drafts.H), A: draftToLineup(drafts.A) } });
+    onStart({ type: 'set.start', firstServe: first!, lineups: { H: draftToLineup(drafts.H), A: draftToLineup(drafts.A) }, track });
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="set-start">
@@ -106,6 +109,13 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
       </div>
       <LineupBuilder key={tab} roster={teamOf(boot, tab).roster} color={teamColor(boot, tab)} label={teamShort(boot, tab)}
         value={drafts[tab]} onChange={(d) => setDrafts((x) => ({ ...x, [tab]: d }))} testId={`lineup-builder-${tab}`} />
+      <div className="lb-q set-start-track" data-testid="track-options">
+        <div className="lb-q-title">Direcciones a registrar en el controlador</div>
+        <div className="toggle-row"><span>Dirección del saque<br /><span className="faint" style={{ fontSize: 13 }}>Tras valorar el saque se dibuja la flecha.</span></span>
+          <Switch label="Registrar dirección del saque" checked={track.serve} onChange={(v) => setTrack((t) => ({ ...t, serve: v }))} /></div>
+        <div className="toggle-row"><span>Dirección del remate<br /><span className="faint" style={{ fontSize: 13 }}>Tras valorar el ataque se dibuja la flecha.</span></span>
+          <Switch label="Registrar dirección del remate" checked={track.attack} onChange={(v) => setTrack((t) => ({ ...t, attack: v }))} /></div>
+      </div>
       <div className="set-start-foot">
       <div className="lb-q">
         <div className="lb-q-title">¿Quién saca primero?</div>

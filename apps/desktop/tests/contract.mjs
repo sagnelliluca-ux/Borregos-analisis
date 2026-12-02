@@ -218,6 +218,15 @@ check('libero op + roles + serve arrow accepted and stored', rr.status === 200 &
   && stored[1].payload.type === 'libero' && stored[1].payload.playerId === rp.mb2 && stored[2].payload.extras.serve.x2 === 0.15, JSON.stringify(rr.data));
 check('serve arrow out of range → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'action', side: 'H', playerId: null, skill: 'serve', evaluation: 'ace', extras: { serve: { x1: 0, y1: 0, x2: 2, y2: 0 } } })] })).status === 400);
 check('serve arrow extra key → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'action', side: 'H', playerId: null, skill: 'serve', evaluation: 'ace', extras: { serve: { x1: 0, y1: 0, x2: 1, y2: 0, z: 1 } } })] })).status === 400);
+{
+  const tm = (await admin.post('/api/matches', { seasonId: season, homeTeamId: rteam, awayTeamId: opp, scheduledAt: new Date().toISOString() })).data.match.id;
+  const d2 = randomUUID();
+  const r1 = await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, track: { serve: false, attack: true } }),
+    op(d2, { type: 'action', side: 'H', playerId: null, skill: 'attack', evaluation: 'kill', extras: { attack: { x1: 0.5, y1: 0.55, x2: 0.2, y2: 0.2 } } })] });
+  const st = (await admin.get(`/api/live/${tm}/ops?after=0`)).data.ops;
+  check('direction options (track) and attack arrow stored', r1.status === 200 && st[0].payload.track?.attack === true && st[0].payload.track?.serve === false && st[1].payload.extras.attack.x2 === 0.2, JSON.stringify(st.map((o) => o.payload)));
+  check('track with extra key → 400', (await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, track: { serve: true, attack: true, x: 1 } })] })).status === 400);
+}
 check('libero bad direction → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'libero', side: 'H', direction: 'sideways', liberoId: rp.lib, playerId: rp.mb2 })] })).status === 400);
 
 console.log(`${passed} passed, ${fails.length} failed`);

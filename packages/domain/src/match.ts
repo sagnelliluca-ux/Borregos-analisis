@@ -46,10 +46,12 @@ export interface ActionExtras {
   blockers?: number | null;
   note?: string | null;
   serve?: ServePath | null;
+  /** Attack direction drawn by the scout (same frame as the serve: attacking team at the bottom). */
+  attack?: ServePath | null;
 }
 
 export type OpPayload =
-  | { type: 'set.start'; firstServe: Side; lineups: { H: SideLineup | null; A: SideLineup | null } }
+  | { type: 'set.start'; firstServe: Side; lineups: { H: SideLineup | null; A: SideLineup | null }; track?: DirectionTracking | null }
   | { type: 'action'; side: Side; playerId: string | null; skill: string; evaluation: string; extras?: ActionExtras }
   | { type: 'point'; side: Side; reason?: string }
   | { type: 'substitution'; side: Side; outId: string; inId: string }
@@ -111,6 +113,11 @@ export interface RallyRecord {
   mirrorAttached: boolean;
 }
 
+/** Which directions the controllers ask for in this set (chosen before the set, synced to every device). */
+export interface DirectionTracking { serve: boolean; attack: boolean }
+/** Before this option existed every serve asked for its arrow and attacks did not. */
+export const DEFAULT_TRACKING: DirectionTracking = { serve: true, attack: false };
+
 export interface SetState {
   number: number;
   firstServe: Side;
@@ -127,6 +134,7 @@ export interface SetState {
   substitutions: { side: Side; outId: string; inId: string; scoreBefore: { H: number; A: number } }[];
   /** Liberos that actually entered the court in this set. */
   liberosUsed: { H: string[]; A: string[] };
+  track: DirectionTracking;
 }
 
 export type MatchPhase = 'not_started' | 'in_set' | 'between_sets' | 'finished';
@@ -276,6 +284,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
           startedAt: op.createdAt, endedAt: null,
           startLineups: { H: clone(p.lineups?.H ?? null), A: clone(p.lineups?.A ?? null) },
           substitutions: [], liberosUsed: { H: [], A: [] },
+          track: { serve: p.track?.serve ?? DEFAULT_TRACKING.serve, attack: p.track?.attack ?? DEFAULT_TRACKING.attack },
         });
         state.phase = 'in_set';
         openRally = null;

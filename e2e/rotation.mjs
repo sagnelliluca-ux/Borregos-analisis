@@ -89,6 +89,8 @@ await A.getByTestId('oh-pair-3-6').click();
 step('away: setter P5 → opposite P2; moving the setter to P3 moves the opposite to P6 automatically');
 
 if (await confirm.isEnabled()) fail('confirm must wait for the first serve');
+// Directions recorded in this set: serve (on by default) and attack (turned on here, before the set).
+await page.getByTestId('track-options').getByRole('switch', { name: 'Registrar dirección del remate' }).check();
 await page.getByTestId('first-serve-H').click();
 await confirm.click();
 step('set confirmed with both 5-1 lineups and MTY serving');
@@ -131,7 +133,25 @@ await page.getByRole('button', { name: /^Positiva/ }).click();
 await page.getByRole('button', { name: /^3 Rafa Receptor A/ }).click();
 await page.getByRole('button', { name: 'ATAQUE', exact: true }).click();
 await page.getByRole('button', { name: /^Punto directo/ }).click();
+// Attack direction is on for this set: the court appears; lifting the mouse saves the kill with its arrow.
+await page.getByRole('region', { name: 'Dirección del remate' }).waitFor();
+{
+  const ab = await page.getByTestId('serve-draw').locator('svg').boundingBox();
+  await page.mouse.move(ab.x + ab.width * 0.5, ab.y + ab.height * 0.55);
+  await page.mouse.down();
+  await page.mouse.move(ab.x + ab.width * 0.2, ab.y + ab.height * 0.3, { steps: 6 });
+  await page.mouse.up();
+}
 await page.getByTestId('score-away').filter({ hasText: '1' }).waitFor();
+{
+  await page.waitForTimeout(600);
+  const all = await ops();
+  const kill = all.find((o) => o.payload.type === 'action' && o.payload.skill === 'attack' && o.payload.evaluation === 'kill');
+  if (!kill?.payload.extras?.attack) fail('attack arrow not stored: ' + JSON.stringify(kill?.payload));
+  const st = all.find((o) => o.payload.type === 'set.start');
+  if (st.payload.track?.attack !== true || st.payload.track?.serve !== true) fail('track options not in set.start: ' + JSON.stringify(st.payload.track));
+}
+step('attack direction (enabled before the set) drawn after the kill and stored with the action; options synced in set.start');
 const awayP2 = ids.A2; // A: setter P5 → opposite in P2 → becomes P1 and serves
 await page.waitForFunction((id) => document.querySelector('[data-testid="current-server"]')?.getAttribute('data-player') === id, awayP2);
 if ((await page.getByTestId('rotation-indicator-A').innerText()) !== 'Rotación 4') fail('away setter P5 → P4 after one rotation: ' + await page.getByTestId('rotation-indicator-A').innerText());
@@ -168,14 +188,20 @@ await shot(page, 'rot-04-libero');
 step('libero #10 enters for the back-row middle (P6) and inherits that rotational position');
 await page.getByRole('button', { name: /^Volver a AGU/ }).click();
 
-// ── 6. Serve map in analysis ──
+// ── 6. Tendencies in analysis: serve of MTY, attack of AGU ──
 await page.goto(`${BASE}/analysis?match=${seed.match}&tab=serves`);
-await page.getByTestId('serve-map').waitFor();
-await page.getByTestId('serve-arrow').first().waitFor();
-const arrows = await page.getByTestId('serve-arrow').count();
-if (arrows !== 1) fail('one drawn serve expected in the map, got ' + arrows);
+const tmap = page.getByTestId('serve-map');
+await tmap.waitFor();
+await tmap.getByRole('group', { name: 'Equipo' }).getByRole('button', { name: 'MTY' }).click();
+await tmap.getByTestId('tendency-arrow').first().waitFor();
+if ((await tmap.getByTestId('tendency-arrow').count()) !== 1) fail('one drawn MTY serve expected');
+if ((await tmap.locator('[data-zone="5"]').getAttribute('data-count')) !== '1') fail('MTY serve should land in zone 5');
 await shot(page, 'rot-05-serve-map');
-step('analysis: serve map shows the drawn serve');
+await tmap.getByRole('group', { name: 'Fundamento' }).getByRole('button', { name: 'Remate' }).click();
+await tmap.getByRole('group', { name: 'Equipo' }).getByRole('button', { name: 'AGU' }).click();
+await tmap.getByTestId('tendency-arrow').first().waitFor();
+if ((await tmap.getByTestId('tendency-arrow').count()) !== 1) fail('one drawn AGU attack expected');
+step('analysis «Tendencias»: MTY serve lands in zone 5 (100%); AGU attack shown under Remate');
 
 // ── 6b. No scrolling to record on iPad landscape and iPhone ──
 for (const [w, h, label] of [[1180, 820, 'iPad'], [390, 844, 'iPhone']]) {

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  SLOTS, courtOf, currentServer, expectedNext, findEvaluation, findSkill, other, rotationOf, serveLanding,
-  type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type ServePath, type Side, type SkillDef,
+  DEFAULT_TRACKING, SLOTS, courtOf, currentServer, expectedNext, findEvaluation, findSkill, other, rotationOf, serveLanding,
+  type ActionExtras, type DirectionTracking, type EvaluationDef, type ExtraKey, type OpPayload, type ServePath, type Side, type SkillDef,
 } from '@volleyscope/domain';
 import { CurrentServerCard, RotationPanel } from '../components/RotationPanel';
 import { ServeDraw } from '../components/ServeCourt';
@@ -13,12 +13,12 @@ import type { RosterPlayer } from '../lib/live/useLiveMatch';
 import { POSITION_ABBR_ES } from '../lib/i18n';
 import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
 
-/** player → skill → evaluation (saves). Serve with arrow on: evaluation → arrow, saved when the finger lifts. */
+/** player → skill → evaluation (saves). Serve/attack with direction on: evaluation → arrow, saved when the finger lifts. */
 type Step = 'player' | 'skill' | 'result' | 'arrow';
 interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
-interface Settings { auto: boolean; drawServe: boolean; ask: Record<ExtraKey, boolean> }
+interface Settings { auto: boolean; ask: Record<ExtraKey, boolean> }
 
-const DEFAULT_SETTINGS: Settings = { auto: true, drawServe: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
+const DEFAULT_SETTINGS: Settings = { auto: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
 const EXTRA_LABEL: Record<ExtraKey, string> = { startZone: 'Zona de origen', endZone: 'Zona de destino', type: 'Tipo', blockers: 'Bloqueadores' };
 
 function load<T>(key: string, fallback: T): T {
@@ -103,6 +103,9 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   const askExtras = (s?: SkillDef) => (s?.extras ?? []).filter((k) => settings.ask[k] && (k !== 'type' || s?.types?.length));
 
   // ───── Server: always the player in P1 of the serving team (rules engine). Not selectable by hand. ─────
+  // Which directions this set asks for (chosen before the set, the same on every device).
+  const track = set?.track ?? DEFAULT_TRACKING;
+  const wantsArrow = (k?: string) => (k === 'serve' && track.serve) || (k === 'attack' && track.attack);
   const cs = currentServer(state);
   const serverOfSide = (s: Side) => (cs && cs.side === s && set?.lineups[s] ? cs.playerId : null);
   const serverId = serverOfSide(side);
@@ -152,25 +155,28 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   }
   /** Tapping the evaluation saves the action at once (no extra confirmation step). */
   function choose(base: Draft, _s: SkillDef | undefined, e: EvaluationDef, arrowDone = false) {
-    // Serve: after the evaluation the court takes the whole column; lifting the finger saves.
-    if (base.skill === 'serve' && settings.drawServe && !arrowDone && base.playerId !== undefined) {
+    // Serve / attack with direction tracking on for this set: after the evaluation the court takes the
+    // whole column; lifting the finger saves.
+    if (wantsArrow(base.skill) && !arrowDone && base.playerId !== undefined) {
       setDraft({ ...base, evaluation: e.code });
       setStep('arrow');
       return;
     }
     const extras = { ...base.extras };
     // The drawn serve gives the landing zone unless the scout set one explicitly.
-    if (base.skill === 'serve' && extras.serve && extras.endZone == null) {
-      const l = serveLanding(extras.serve);
+    const drawn = base.skill === 'serve' ? extras.serve : base.skill === 'attack' ? extras.attack : null;
+    if (drawn && extras.endZone == null) {
+      const l = serveLanding(drawn);
       if (l.kind === 'in') extras.endZone = l.zone;
     }
     void register({ ...base, extras, evaluation: e.code });
   }
   function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
   function pickResult(e: EvaluationDef) { choose(draft, skill, e); }
-  function saveServe(path: ServePath | null) {
+  function savePath(path: ServePath | null) {
     const e = skill?.evaluations.find((x) => x.code === draft.evaluation);
-    if (e) choose({ ...draft, extras: { ...draft.extras, serve: path } }, skill, e, true);
+    const key = draft.skill === 'attack' ? 'attack' : 'serve';
+    if (e) choose({ ...draft, extras: { ...draft.extras, [key]: path } }, skill, e, true);
   }
   function back() {
     if (step === 'arrow') setStep('result');
@@ -284,15 +290,15 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
             </section>
           )}
           {(wide || step === 'result' || step === 'arrow') && step === 'arrow' && skill && (
-            <section aria-label="Dirección del saque" className="arrow-step">
-              <div className="scout-col-title">4 · Dirección del saque <span style={{ textTransform: 'none', letterSpacing: 0 }}>— se guarda al soltar</span></div>
+            <section aria-label={skill.key === 'attack' ? 'Dirección del remate' : 'Dirección del saque'} className="arrow-step">
+              <div className="scout-col-title">4 · {skill.key === 'attack' ? 'Dirección del remate' : 'Dirección del saque'} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— se guarda al soltar</span></div>
               <div className="arrow-head">
                 <span className={`arrow-eval tone-${findEvaluation(boot.dictionary, skill.key, draft.evaluation ?? '')?.tone ?? 'neutral'}`}>{findEvaluation(boot.dictionary, skill.key, draft.evaluation ?? '')?.label}</span>
                 <button className="chip" onClick={() => setStep('result')}>Cambiar</button>
                 <span style={{ flex: 1 }} />
-                <button className="chip" onClick={() => saveServe(null)} data-testid="serve-skip">Guardar sin dirección</button>
+                <button className="chip" onClick={() => savePath(null)} data-testid="serve-skip">Guardar sin dirección</button>
               </div>
-              <ServeDraw fill value={null} onChange={(p) => { if (p) saveServe(p); }} color={teamColor(boot, side)}
+              <ServeDraw fill value={null} onChange={(p) => { if (p) savePath(p); }} color={teamColor(boot, side)} mode={skill.key === 'attack' ? 'attack' : 'serve'}
                 receiver={teamShort(boot, other(side))} server={(() => { const p = draft.playerId ? players.get(draft.playerId) : null; return p ? `#${p.jerseyNumber} ${p.lastName}` : teamShort(boot, side); })()} />
             </section>
           )}
@@ -300,7 +306,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
             <section aria-label="Resultado">
               {(wide || step === 'result') && (
                 <>
-                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— {skill?.key === 'serve' && settings.drawServe ? 'después dibuja la flecha' : 'se guarda al tocar'}</span></div>
+                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— {wantsArrow(skill?.key) ? 'después dibuja la flecha' : 'se guarda al tocar'}</span></div>
                   {skill && askExtras(skill).length > 0 && draft.playerId !== undefined && (
                     <div style={{ marginBottom: 12 }}><Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} /></div>
                   )}
@@ -334,7 +340,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
           {toast.opId && <button onClick={async () => { await sync.record({ type: 'void', targetId: toast.opId }); setToast({ text: '↶ Anulada', opId: '' }); }}>Deshacer</button>}
         </div>
       )}
-      {menu && <SettingsSheet settings={settings} onChange={setSettings} onClose={() => setMenu(false)} boot={boot} presence={snap.presence.length} />}
+      {menu && <SettingsSheet settings={settings} onChange={setSettings} onClose={() => setMenu(false)} boot={boot} presence={snap.presence.length} track={track} />}
     </div>
   );
 }
@@ -429,14 +435,14 @@ function Extras({ skill, keys, value, onChange }: { skill: SkillDef; keys: Extra
   );
 }
 
-function SettingsSheet({ settings, onChange, onClose, boot, presence }: { settings: Settings; onChange: (s: Settings) => void; onClose: () => void; boot: Bootstrap; presence: number }) {
+function SettingsSheet({ settings, onChange, onClose, boot, presence, track }: { settings: Settings; onChange: (s: Settings) => void; onClose: () => void; boot: Bootstrap; presence: number; track: DirectionTracking }) {
   return (
     <div className="sheet" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-label="Ajustes del controlador">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><h2 style={{ fontSize: 22 }}>Ajustes de registro</h2><div style={{ flex: 1 }} /><BrandLogo height={28} /></div>
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>{boot.match.homeName} – {boot.match.awayName} · {presence} dispositivo{presence === 1 ? '' : 's'} conectado{presence === 1 ? '' : 's'}</p>
-        <div className="toggle-row"><span>Dibujar la dirección del saque</span>
-          <Switch label="Dibujar la dirección del saque" checked={settings.drawServe} onChange={(v) => onChange({ ...settings, drawServe: v })} /></div>
+        <div className="toggle-row" data-testid="track-info"><span>Direcciones en este set<br /><span className="faint" style={{ fontSize: 13 }}>Se eligen antes de cada set, en la pantalla de alineación.</span></span>
+          <span className="dim">Saque: <b>{track.serve ? 'sí' : 'no'}</b> · Remate: <b>{track.attack ? 'sí' : 'no'}</b></span></div>
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>Cada acción se guarda al tocar su valoración. «Deshacer» la anula en todos los dispositivos.</p>
         <div className="toggle-row"><span>Cambio automático de equipo (saque → recepción del rival…)</span>
           <Switch label="Cambio automático de equipo" checked={settings.auto} onChange={(v) => onChange({ ...settings, auto: v })} /></div>

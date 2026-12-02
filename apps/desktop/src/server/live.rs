@@ -321,7 +321,7 @@ fn short(v: &Value, max: usize) -> Option<String> { v.as_str().filter(|s| s.char
 
 fn extras(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
-    let allowed = ["startZone", "endZone", "type", "blockers", "note", "serve"];
+    let allowed = ["startZone", "endZone", "type", "blockers", "note", "serve", "attack"];
     if o.keys().any(|k| !allowed.contains(&k.as_str())) { return None; } // strict
     let mut out = Map::new();
     for (k, val) in o {
@@ -331,7 +331,7 @@ fn extras(v: &Value) -> Option<Value> {
             ("blockers", x) => x.as_i64().map_or(false, |n| (0..=3).contains(&n)) && x.is_i64(),
             ("type", x) => short(x, 32).is_some(),
             ("note", x) => short(x, 200).is_some(),
-            ("serve", x) => serve_path(x).is_some(),
+            ("serve" | "attack", x) => serve_path(x).is_some(),
             _ => false,
         };
         if !ok { return None; }
@@ -389,7 +389,15 @@ fn payload(p: &Value) -> Option<Value> {
     Some(match t {
         "set.start" => {
             let l = p.get("lineups")?;
-            json!({ "type": t, "firstServe": side(p.get("firstServe")?)?, "lineups": { "H": lineup(l.get("H")?)?, "A": lineup(l.get("A")?)? } })
+            let mut o = json!({ "type": t, "firstServe": side(p.get("firstServe")?)?, "lineups": { "H": lineup(l.get("H")?)?, "A": lineup(l.get("A")?)? } });
+            match p.get("track") {
+                None | Some(Value::Null) => {}
+                Some(Value::Object(tr)) if tr.len() == 2 => {
+                    o["track"] = json!({ "serve": tr.get("serve")?.as_bool()?, "attack": tr.get("attack")?.as_bool()? });
+                }
+                _ => return None,
+            }
+            o
         }
         "action" => {
             let player = match p.get("playerId")? { Value::Null => Value::Null, x => json!(pid(x)?) };

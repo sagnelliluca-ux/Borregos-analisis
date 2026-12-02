@@ -32,7 +32,7 @@ const match = await page.evaluate(async (stamp) => {
     }
   }
   const m = (await post('/matches', { seasonId: season, homeTeamId: home, awayTeamId: away, scheduledAt: new Date().toISOString() })).match.id;
-  await post(`/live/${m}/ops`, { ops: [{ id: crypto.randomUUID(), deviceId: crypto.randomUUID(), deviceSeq: 0, createdAt: new Date().toISOString(), payload: { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null } } }] });
+  await post(`/live/${m}/ops`, { ops: [{ id: crypto.randomUUID(), deviceId: crypto.randomUUID(), deviceSeq: 0, createdAt: new Date().toISOString(), payload: { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, track: { serve: false, attack: false } } }] });
   return m;
 }, Date.now());
 await page.goto(`${BASE}/scout/${match}`);
@@ -51,9 +51,9 @@ if ((await team()) !== 'MTY') fail('should start on the serving team');
 if (await enabled('RECEPCIÓN') || await enabled('ATAQUE')) fail('only SAQUE should be possible');
 await page.getByRole('button', { name: /^3 Alan Alvarado/ }).click();
 await page.getByRole('button', { name: /^Ace/ }).click();
-await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
-step('starts on the serving team (MTY) with only SAQUE available; ace registered');
+if (await page.getByTestId('serve-draw').count()) fail('serve direction is off for this set: no court must appear');
+step('starts on the serving team (MTY) with only SAQUE available; direction off → ace saved on the tap, no court');
 
 // 2. Ace → automatically PRUE, reception error fixed: only choose the player.
 await expectBanner(/Ahora: Recepción de PRUE · Error/);
@@ -69,7 +69,6 @@ step('ace → switched to PRUE, only reception "Error" (player picked) → point
 // 3. Positive serve → PRUE reception limited to Negativa / Positiva.
 await page.getByRole('button', { name: /^5 Jesus Rodrigues/ }).click();
 await page.getByRole('button', { name: /^Saque positivo/ }).click();
-await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
 await expectBanner(/Ahora: Recepción de PRUE/);
 await page.getByRole('button', { name: /^8 Raúl Cruz/ }).click();
@@ -107,7 +106,6 @@ step('dig → counter-attack kill → 2-0, MTY serves');
 // 6. Serve error → point to PRUE, PRUE serves next.
 await page.getByRole('button', { name: /^3 Alan Alvarado/ }).click();
 await page.getByRole('button', { name: /^Error de saque/ }).click();
-await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
 await expectBanner(/Ahora: Saque de PRUE/);
 if ((await team()) !== 'PRUE' || (await score()) !== '2-1') fail('after serve error: ' + (await team()) + ' ' + (await score()));

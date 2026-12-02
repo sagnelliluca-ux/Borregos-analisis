@@ -146,6 +146,8 @@ export interface AnalysisAction {
   slot: number | null;
   /** Serve direction drawn by the scout (normalized serve frame, see serve.ts). */
   servePath: ServePath | null;
+  /** Attack direction drawn by the scout. */
+  attackPath: ServePath | null;
   startZone: number | null;
   endZone: number | null;
   type: string | null;
@@ -198,7 +200,7 @@ export function buildActionIndex(data: MatchData[], timing: VideoTiming = DEFAUL
         playerId: a.playerId, jerseyNumber: p?.jerseyNumber ?? null, playerName: p ? `${p.firstName} ${p.lastName}` : null,
         skill: a.skill, skillLabel: skillDef?.label ?? a.skill, evaluation: a.evaluation, evaluationLabel: ev?.label ?? a.evaluation,
         tone: ev?.tone ?? 'neutral', category: TONE_CATEGORY[ev?.tone ?? 'neutral'], outcome: a.outcome, tags: ev?.tags ?? [],
-        rotation: a.rotation, slot: a.slot, servePath: a.extras.serve ?? null, startZone: a.extras.startZone ?? null, endZone: a.extras.endZone ?? null, type: a.extras.type ?? null,
+        rotation: a.rotation, slot: a.slot, servePath: a.extras.serve ?? null, attackPath: a.extras.attack ?? null, startZone: a.extras.startZone ?? null, endZone: a.extras.endZone ?? null, type: a.extras.type ?? null,
         serving: a.servingSide === a.side, phase: a.servingSide === a.side ? 'breakpoint' : 'sideout', attackPhase,
         rallyWinner: rally.winner, rallyWon: rally.winner ? rally.winner === a.side : null,
         scoreBefore: a.scoreBefore, mirror: a.mirror,
