@@ -40,7 +40,10 @@ export function MatchesPage() {
                   <td className="dim">{m.competition ?? '—'}</td>
                   <td>{m.status === 'live' ? <span className="badge badge-live">En vivo</span> : <span className={`badge ${m.status === 'finished' ? 'badge-success' : ''}`}>{STATUS[m.status]}</span>}</td>
                   <td className="right num">{m.opCount}</td>
-                  <td className="right"><Link className="btn btn-sm btn-primary" to={`/matches/${m.id}/live`}>Abrir</Link></td>
+                  <td className="right"><span style={{ display: 'inline-flex', gap: 6 }}>
+                    {m.status !== 'scheduled' && <Link className="btn btn-sm" to={`/matches/${m.id}/report`}>Reporte</Link>}
+                    <Link className="btn btn-sm btn-primary" to={`/matches/${m.id}/live`}>Abrir</Link>
+                  </span></td>
                 </tr>
               ))}
             </tbody>

@@ -46,11 +46,18 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
         <div className="spacer" />
         <SyncBadge status={snap.status} pending={snap.pendingCount} />
         <Link className="btn" to={`/analysis?match=${boot.match.id}`}><Icon name="video" size={16} /> Video</Link>
+        {state.sets.length > 0 && <Link className={`btn ${state.phase === 'finished' ? 'btn-primary' : ''}`} to={`/matches/${boot.match.id}/report`} data-testid="open-report">Reporte del partido</Link>}
         {canWrite && <Link className="btn btn-tinted" to={`/scout/${boot.match.id}`} target="_blank"><Icon name="tablet" size={16} /> Abrir controlador</Link>}
         {canWrite && state.phase === 'finished' && !finished && (
           <button className="btn btn-primary" disabled={finish.isPending} onClick={() => finish.mutate()}>Cerrar partido</button>
         )}
       </div>
+      {state.phase === 'finished' && (
+        <div className="alert alert-info live-final" data-testid="report-ready">
+          <b>Partido terminado.</b> El reporte oficial del partido (formato P-2) está listo.
+          <Link className="btn btn-sm btn-primary" to={`/matches/${boot.match.id}/report`}>Ver e imprimir reporte</Link>
+        </div>
+      )}
 
       <div className="panel hero live-score" data-testid="scoreboard">
         <ScoreSide boot={boot} side="H" state={state} />

@@ -7,3 +7,4 @@ export * from './stats.js';
 export * from './video.js';
 export * from './flow.js';
 export * from './serve.js';
+export * from './report.js';

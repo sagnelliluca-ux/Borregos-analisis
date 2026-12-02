@@ -119,6 +119,14 @@ export interface SetState {
   servingSide: Side;
   lineups: { H: SideLineup | null; A: SideLineup | null };
   rotations: { H: number; A: number };
+  /** History for reports (never used to compute the score). */
+  startedAt: string;
+  endedAt: string | null;
+  /** Lineups exactly as confirmed at the start of the set. */
+  startLineups: { H: SideLineup | null; A: SideLineup | null };
+  substitutions: { side: Side; outId: string; inId: string; scoreBefore: { H: number; A: number } }[];
+  /** Liberos that actually entered the court in this set. */
+  liberosUsed: { H: string[]; A: string[] };
 }
 
 export type MatchPhase = 'not_started' | 'in_set' | 'between_sets' | 'finished';
@@ -219,6 +227,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
     return r;
   };
 
+  let curAt = '';
   const endRally = (rally: RallyRecord, set: SetState, winner: Side) => {
     rally.winner = winner;
     set.score[winner]++;
@@ -236,6 +245,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
     const target = setTarget(rules, set.number);
     if (set.score[winner] >= target && set.score[winner] - set.score[other(winner)] >= 2) {
       set.winner = winner;
+      set.endedAt = curAt;
       state.setsWon[winner]++;
       state.phase = state.setsWon[winner] >= Math.ceil(rules.bestOf / 2) ? 'finished' : 'between_sets';
     }
@@ -244,6 +254,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
 
   for (const op of ops) {
     if (voided.has(op.id)) continue;
+    curAt = op.createdAt;
     const p = op.payload;
     switch (p.type) {
       case 'void':
@@ -262,6 +273,9 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         state.sets.push({
           number: state.sets.length + 1, firstServe: p.firstServe, score: { H: 0, A: 0 }, winner: null,
           servingSide: p.firstServe, lineups: { H: clone(p.lineups?.H ?? null), A: clone(p.lineups?.A ?? null) }, rotations: { H: 0, A: 0 },
+          startedAt: op.createdAt, endedAt: null,
+          startLineups: { H: clone(p.lineups?.H ?? null), A: clone(p.lineups?.A ?? null) },
+          substitutions: [], liberosUsed: { H: [], A: [] },
         });
         state.phase = 'in_set';
         openRally = null;
@@ -346,6 +360,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         if (!slot) { reject(op, 'El jugador que sale no está en pista'); break; }
         if (slotOf(l.slots, p.inId)) { reject(op, 'El jugador que entra ya está en pista'); break; }
         l.slots = { ...l.slots, [slot]: p.inId };
+        set.substitutions.push({ side: p.side, outId: p.outId, inId: p.inId, scoreBefore: { ...set.score } });
         if (l.setterId === p.outId) l.setterId = p.inId;
         // The substitute takes the rotational position AND the role of the player replaced.
         if (l.roles?.[p.outId]) { const roles = { ...l.roles, [p.inId]: l.roles[p.outId]! }; delete roles[p.outId]; l.roles = roles; }
@@ -360,13 +375,15 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         if (openRally) { reject(op, 'Los reemplazos de líbero se hacen con el balón fuera de juego'); break; }
         if (!l.liberos.includes(p.liberoId)) { reject(op, 'Ese jugador no está registrado como líbero'); break; }
         if (p.direction === 'in') {
-          if (l.libero && l.libero.liberoId === p.playerId) { l.libero = { liberoId: p.liberoId, replacedId: l.libero.replacedId }; break; } // libero ↔ libero
+          const used = set.liberosUsed[p.side];
+          if (l.libero && l.libero.liberoId === p.playerId) { l.libero = { liberoId: p.liberoId, replacedId: l.libero.replacedId }; if (!used.includes(p.liberoId)) used.push(p.liberoId); break; } // libero ↔ libero
           if (l.libero) { reject(op, 'Ya hay un líbero en pista'); break; }
           const s = slotOf(l.slots, p.playerId);
           if (!s) { reject(op, 'El jugador reemplazado no está en pista'); break; }
           if (isFrontRow(s)) { reject(op, 'El líbero solo puede reemplazar a un jugador de zaguera'); break; }
           if (s === 1 && set.servingSide === p.side && !rules.liberoCanServe) { reject(op, 'El líbero no puede sacar'); break; }
           l.libero = { liberoId: p.liberoId, replacedId: p.playerId };
+          if (!used.includes(p.liberoId)) used.push(p.liberoId);
         } else {
           if (!l.libero || l.libero.liberoId !== p.liberoId) { reject(op, 'Ese líbero no está en pista'); break; }
           if (l.libero.replacedId !== p.playerId) { reject(op, 'Solo puede volver el jugador al que reemplazó el líbero'); break; }

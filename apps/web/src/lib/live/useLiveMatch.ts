@@ -4,7 +4,7 @@ import type { LineupRole, LineupSystem, Position } from '@volleyscope/domain';
 import { LiveSync, type SyncSnapshot } from './sync';
 import { localStore } from './store';
 
-export interface RosterPlayer { playerId: string; jerseyNumber: number; position: Position; firstName: string; lastName: string }
+export interface RosterPlayer { playerId: string; jerseyNumber: number; position: Position; firstName: string; lastName: string; isCaptain?: boolean }
 export interface TeamBoot { roster: RosterPlayer[]; defaultLineup: { slots: Record<string, string>; liberos: string[]; roles?: Record<string, LineupRole> | null; system?: LineupSystem | null } | null }
 export interface Bootstrap {
   match: {

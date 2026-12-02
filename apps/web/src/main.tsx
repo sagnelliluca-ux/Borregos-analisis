@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MatchReportPage } from './pages/MatchReportPage';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/inter';
@@ -46,6 +47,8 @@ function Root() {
   if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /><Route path="/scout/:matchId/video" element={<DeviceVideoPage />} /></Routes>;
   if (loading) return <Splash />;
   if (!user) return <AuthPage />;
+  // The match report is a printable sheet: no navigation chrome.
+  if (/^\/matches\/[^/]+\/report/.test(location.pathname)) return <Routes><Route path="/matches/:id/report" element={<MatchReportPage />} /></Routes>;
   return (
     <SeasonProvider>
       <Routes>

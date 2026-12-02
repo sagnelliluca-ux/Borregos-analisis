@@ -890,3 +890,60 @@ a.ritem.ritem-main { padding: 8px 10px; }
 .rec-btn { background: var(--danger); color: #fff; min-width: 150px; font-weight: 700; }
 .rec-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, #000); color: #fff; }
 .rec-net { font-size: 13px; align-self: center; }
+
+/* ───────── Match report (P-2 result sheet, A4) ───────── */
+.live-final { display: flex; align-items: center; gap: 12px; margin-bottom: var(--space-4); flex-wrap: wrap; }
+.live-final .btn { margin-left: auto; }
+.rp-wrap { min-height: 100dvh; background: #e9ebef; padding: 0 0 40px; }
+.rp-toolbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--glass); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--border); }
+.rp-toolbar .spacer { flex: 1; }
+.rp-sheet { --ink: #111; width: 210mm; min-height: 297mm; margin: 24px auto 0; padding: 9mm 9mm 7mm; background: #fff; color: var(--ink); box-shadow: 0 10px 40px rgba(0,0,0,0.18);
+  font: 400 8.6pt/1.25 var(--font); display: flex; flex-direction: column; gap: 3.2mm; color-scheme: light; }
+.rp-sheet table { border-collapse: collapse; width: 100%; }
+.rp-box { border: 1.2px solid var(--ink); }
+.rp-head { display: grid; grid-template-columns: 30mm 1fr 38mm; align-items: center; gap: 4mm; padding: 3mm 4mm; }
+.rp-logo { width: 100%; height: 24mm; object-fit: contain; }
+.rp-title h1 { font: 700 15pt/1.15 var(--font); margin: 0 0 2mm; padding-bottom: 1.5mm; border-bottom: 1px solid var(--ink); letter-spacing: -0.01em; }
+.rp-sub { font-size: 10pt; display: flex; align-items: center; gap: 2mm; }
+.rp-tag { border: 1px solid var(--ink); padding: 0 1.5mm; font-weight: 700; }
+.rp-sub2 { margin-top: 1mm; font-size: 9pt; }
+.rp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; align-items: start; }
+.rp-info { padding: 2mm 3mm; font-size: 9pt; display: flex; flex-direction: column; gap: 1mm; }
+.rp-sets th, .rp-sets td { border: 1px solid var(--ink); padding: 0.6mm 1.2mm; text-align: center; font-variant-numeric: tabular-nums; }
+.rp-sets th:first-child, .rp-sets td:first-child { text-align: left; }
+.rp-sets tr.big td { font-size: 11.5pt; }
+.rp-sets td.rt { text-align: right !important; }
+.rp-team th, .rp-team td { padding: 0.25mm 0.8mm; font-size: 7.6pt; text-align: center; border-bottom: 0.5px solid #ccc; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-team .lt { text-align: left; max-width: 26mm; overflow: hidden; text-overflow: ellipsis; }
+.rp-team .no { text-align: right; width: 5mm; }
+.rp-team-title { font-size: 9.5pt !important; padding: 1mm !important; border-bottom: 1.2px solid var(--ink) !important; }
+.rp-team thead tr:last-child th { border-bottom: 1px solid var(--ink); }
+.rp-team tr.grp th { border-bottom: 0; font-size: 7pt; }
+.rp-team td.c { width: 4.2mm; padding: 0.2mm; }
+.rp-cell { display: inline-grid; place-items: center; width: 3.8mm; height: 3.6mm; font: 700 7pt var(--font); border: 1px solid var(--ink); }
+.rp-cell.start { background: var(--ink); color: #fff; }
+.rp-cell.sub { background: #fff; color: var(--ink); font-weight: 500; }
+.rp-l { font-weight: 600; }
+.rp-h2 { font: 700 11pt var(--font); text-align: center; margin: 1mm 0 0; letter-spacing: 0.02em; text-transform: uppercase; }
+.rp-perf th, .rp-perf td { padding: 0.3mm 1.2mm; font-size: 8pt; text-align: center; font-variant-numeric: tabular-nums; }
+.rp-perf thead th { border: 1px solid var(--ink); font-size: 7.6pt; }
+.rp-perf td:nth-child(-n+3), .rp-perf td:nth-last-child(-n+3) { border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); }
+.rp-perf .lt { text-align: left; }
+.rp-perf td.b { font-weight: 700; }
+.rp-perf tbody.rp-grp tr.first td { border-top: 1px solid var(--ink); }
+.rp-perf tbody.rp-grp:last-of-type tr:last-child td { border-bottom: 1px solid var(--ink); }
+.rp-perf td.skill { border: 1px solid var(--ink); font-weight: 700; width: 24mm; }
+.rp-perf tbody.rp-gap td { border: 0 !important; height: 2mm; }
+.rp-legend { display: flex; flex-wrap: wrap; gap: 1mm 5mm; font-size: 7.4pt; align-items: center; }
+.rp-legend .rp-cell { width: 3.6mm; margin-right: 1mm; font-style: normal; }
+.rp-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 4mm; border-top: 1.2px solid var(--ink); padding-top: 2mm; font-size: 7.4pt; }
+.rp-foot img { height: 10mm; width: auto; }
+@media (max-width: 860px) { .rp-sheet { width: auto; min-height: 0; margin: 12px; padding: 12px; } .rp-row { grid-template-columns: 1fr; } }
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html, body { background: #fff !important; }
+  .no-print { display: none !important; }
+  .rp-wrap { background: #fff; padding: 0; min-height: 0; }
+  .rp-sheet { margin: 0; box-shadow: none; width: 210mm; height: 297mm; min-height: 0; overflow: hidden; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

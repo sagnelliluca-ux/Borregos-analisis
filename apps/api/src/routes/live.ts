@@ -220,7 +220,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
       )).rows[0]?.season_id ?? null;
       if (!season) return { roster: [], defaultLineup: null };
       const roster = await app.db.query(
-        `SELECT r.player_id AS "playerId", r.jersey_number AS "jerseyNumber", r.position, p.first_name AS "firstName", p.last_name AS "lastName"
+        `SELECT r.player_id AS "playerId", r.jersey_number AS "jerseyNumber", r.position, p.first_name AS "firstName", p.last_name AS "lastName", r.is_captain AS "isCaptain"
          FROM team_roster r JOIN players p ON p.id = r.player_id WHERE r.team_id=$1 AND r.season_id=$2 AND r.is_active ORDER BY r.jersey_number`,
         [teamId, season],
       );

@@ -10,7 +10,7 @@ use super::{
     validate::{is_uuid, parse_datetime, V},
     St, User,
 };
-use crate::db::{self, now, I, S};
+use crate::db::{self, now, B, I, S};
 use axum::{
     body::Bytes,
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, ConnectInfo, Path, Query, State},
@@ -277,9 +277,9 @@ async fn bootstrap(State(s): State<St>, headers: HeaderMap, Path(mid): Path<Stri
             None => c.query_row("SELECT r.season_id FROM team_roster r JOIN seasons s ON s.id = r.season_id WHERE r.team_id = ?1 ORDER BY s.starts_on DESC LIMIT 1", [team], |r| r.get(0)).optional()?,
         };
         let Some(season) = season else { return Ok(json!({ "roster": [], "defaultLineup": null })) };
-        let roster = db::all(&c, "SELECT r.player_id, r.jersey_number, r.position, p.first_name, p.last_name FROM team_roster r JOIN players p ON p.id = r.player_id
+        let roster = db::all(&c, "SELECT r.player_id, r.jersey_number, r.position, p.first_name, p.last_name, r.is_captain FROM team_roster r JOIN players p ON p.id = r.player_id
             WHERE r.team_id = ?1 AND r.season_id = ?2 AND r.is_active = 1 ORDER BY r.jersey_number", (team, &season),
-            &[("playerId", S), ("jerseyNumber", I), ("position", S), ("firstName", S), ("lastName", S)])?;
+            &[("playerId", S), ("jerseyNumber", I), ("position", S), ("firstName", S), ("lastName", S), ("isCaptain", B)])?;
         let mut st = c.prepare_cached("SELECT slot, player_id, role, system FROM team_default_lineups WHERE team_id = ?1 AND season_id = ?2")?;
         let rows: Vec<(i64, String, Option<String>, Option<String>)> = st.query_map((team, &season), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
         let roles: Map<String, Value> = rows.iter().filter_map(|(_, p, r, _)| r.as_ref().map(|r| (p.clone(), json!(r)))).collect();

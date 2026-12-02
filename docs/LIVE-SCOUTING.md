@@ -79,3 +79,16 @@ Wi-Fi local. Con un servicio en la nube, una caída de internet en el pabellón 
 - Las pantallas en vivo están en español; el resto de la app sigue en inglés (pendiente: i18n completo).
 - Las proyecciones a tablas (`rallies`, `actions`) para análisis históricos llegan en la fase 3; hoy las
   estadísticas se calculan en vivo desde el log.
+
+## Reporte del partido (formato P-2)
+
+Al terminar el partido, el centro de partido muestra **«Ver e imprimir reporte»** (también en *Partidos →
+Reporte* y, durante el partido, como reporte provisional). Es una hoja A4 con la estructura del acta oficial:
+encabezado con los logos de la Conferencia Nacional y de Borregos MTY (`apps/web/public/report/`), datos y
+duración del partido, marcador por set con duración, alineación por set de cada jugador (posición inicial en
+negro, sustituto en blanco con el número del jugador al que reemplazó, L = líbero), puntos por set,
+rendimiento por fundamento (ataque, bloqueo, saque con intentos y los 3 mejores), errores del rival, total y
+mejores anotadores. Se calcula con `buildMatchReport` (`packages/domain/src/report.ts`) a partir del mismo
+registro de eventos que el marcador, así que los totales siempre coinciden. Un error de recepción registrado
+solo cuenta como ace del sacador y un ataque bloqueado como punto de bloqueo (criterio FIVB).
+«Imprimir / Guardar PDF» lo imprime en una sola página.
