@@ -86,7 +86,15 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="set-start">
-      <div><div className="eyebrow">Set {n}</div><h2 style={{ fontSize: big ? 26 : 18 }}>Alineación inicial</h2></div>
+      <div className="set-start-head">
+        <div><div className="eyebrow">Set {n}</div><h2 style={{ fontSize: big ? 26 : 22 }}>Alineación inicial</h2></div>
+        <ol className="set-start-steps faint">
+          <li className={issues.H.length ? '' : 'done'}>{teamShort(boot, 'H')}</li>
+          <li className={issues.A.length ? '' : 'done'}>{teamShort(boot, 'A')}</li>
+          <li className={first ? 'done' : ''}>Saque</li>
+          <li>Confirmar</li>
+        </ol>
+      </div>
       <div className="lb-team-tabs" role="tablist" aria-label="Equipo">
         {(['H', 'A'] as const).map((s) => (
           <button key={s} type="button" role="tab" aria-selected={tab === s} className={`lb-team-tab ${tab === s ? 'on' : ''}`} onClick={() => setTab(s)} data-testid={`lineup-tab-${s}`}>
@@ -98,6 +106,7 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
       </div>
       <LineupBuilder key={tab} roster={teamOf(boot, tab).roster} color={teamColor(boot, tab)} label={teamShort(boot, tab)}
         value={drafts[tab]} onChange={(d) => setDrafts((x) => ({ ...x, [tab]: d }))} testId={`lineup-builder-${tab}`} />
+      <div className="set-start-foot">
       <div className="lb-q">
         <div className="lb-q-title">¿Quién saca primero?</div>
         <div className="big-grid two">
@@ -108,12 +117,15 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
           ))}
         </div>
       </div>
-      <button type="button" className="register-btn" disabled={!ready} onClick={confirm} data-testid="set-confirm" style={{ opacity: ready ? 1 : 0.45 }}>
-        Confirmar e iniciar set {n}
-      </button>
-      {!ready && <div className="faint" style={{ fontSize: 13, textAlign: 'center' }}>
-        {[...(['H', 'A'] as const).filter((s) => issues[s].length).map((s) => `${teamShort(boot, s)}: ${issues[s][0]}`), ...(first ? [] : ['Elige qué equipo saca primero'])].join(' · ')}
-      </div>}
+      <div className="set-start-confirm">
+        <button type="button" className="register-btn" disabled={!ready} onClick={confirm} data-testid="set-confirm" style={{ opacity: ready ? 1 : 0.45 }}>
+          Confirmar e iniciar set {n}
+        </button>
+        {!ready && <div className="faint" style={{ fontSize: 13, textAlign: 'center' }}>
+          {[...(['H', 'A'] as const).filter((s) => issues[s].length).map((s) => `${teamShort(boot, s)}: ${issues[s][0]}`), ...(first ? [] : ['Elige qué equipo saca primero'])].join(' · ')}
+        </div>}
+      </div>
+      </div>
     </div>
   );
 }

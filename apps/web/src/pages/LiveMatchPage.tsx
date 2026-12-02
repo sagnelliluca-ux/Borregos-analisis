@@ -63,13 +63,19 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
         <ScoreSide boot={boot} side="A" state={state} />
       </div>
 
+      {/* Before each set: the starting lineups get the full width (never squeezed into a side column). */}
+      {canWrite && state.phase !== 'in_set' && state.phase !== 'finished' && (
+        <div className="panel live-setup" data-testid="live-setup">
+          <div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} /></div>
+        </div>
+      )}
+
+      {/* Live video: its own row, centred and large. */}
+      {canWrite && <div className="live-video-row"><LiveRecorder matchId={boot.match.id} /></div>}
+
       <div className="live-grid">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="live-col">
           {canWrite && <ConnectPanel matchId={boot.match.id} snap={snap} />}
-          {canWrite && <LiveRecorder matchId={boot.match.id} />}
-          {canWrite && state.phase !== 'in_set' && state.phase !== 'finished' && (
-            <div className="panel"><div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} /></div></div>
-          )}
           {state.phase === 'in_set' && (
             <div className="panel" data-testid="rotation-panel">
               <div className="panel-head"><h2>Rotación y saque</h2></div>
@@ -82,7 +88,9 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
           {canWrite && state.phase === 'in_set' && <SubstitutionPanel boot={boot} state={state} sync={sync} />}
           {(state.warnings.length > 0 || state.rejected.length > 0) && <IssuesPanel state={state} />}
         </div>
-        <StatsPanel boot={boot} state={state} />
+        <div className="live-col live-main">
+          <StatsPanel boot={boot} state={state} />
+        </div>
         <div className="feed-col"><FeedPanel boot={boot} state={state} sync={sync} canWrite={canWrite} /></div>
       </div>
     </div>

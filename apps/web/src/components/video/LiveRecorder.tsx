@@ -5,6 +5,7 @@ import { ApiError, errorText } from '../../lib/api';
 import { serverNow, syncClock } from '../../lib/clock';
 import { fmtMs, videoApi, type VideoInfo } from '../../lib/video/api';
 import { VideoPlayer } from './VideoPlayer';
+import { Icon } from '../ui';
 
 const MIMES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'];
 const pickMime = () => (typeof MediaRecorder === 'undefined' ? null : MIMES.find((m) => MediaRecorder.isTypeSupported(m)) ?? '');
@@ -147,48 +148,79 @@ export function LiveRecorder({ matchId }: { matchId: string }) {
   const close = () => { stream?.getTracks().forEach((t) => t.stop()); setStream(null); setPhase('idle'); setDone(null); setNet({ sent: 0, queued: 0, err: null }); };
   const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 
+  const recording = phase === 'recording' || phase === 'finishing';
+  const statusChip = phase === 'recording'
+    ? <span className="badge badge-live" data-testid="rec-time">● REC {fmtMs(startedAt ? now - startedAt : 0)}</span>
+    : phase === 'finishing' ? <span className="badge">Guardando…</span>
+    : phase === 'preview' ? <span className="badge">Vista previa</span>
+    : phase === 'done' ? <span className="badge badge-success">Guardado</span> : null;
+
   return (
-    <div className="panel" data-testid="live-recorder">
+    <div className="panel rec-panel" data-testid="live-recorder">
       <div className="panel-head">
-        <h2>Video en vivo</h2>
+        <div>
+          <h2>Video en vivo</h2>
+          <div className="faint" style={{ fontSize: 13, marginTop: 2 }}>Cada acción registrada queda enlazada al video automáticamente.</div>
+        </div>
         <div className="spacer" />
-        {phase === 'recording' && <span className="badge badge-live" data-testid="rec-time">● REC {fmtMs(startedAt ? now - startedAt : 0)}</span>}
+        {statusChip}
       </div>
       <div className="panel-body stack">
-        {!supported ? <p className="dim" style={{ margin: 0 }}>Este navegador no permite grabar video. Usa Chrome, Edge o Safari actualizados.</p> : phase === 'idle' ? (
-          <>
-            <p className="dim" style={{ margin: 0, fontSize: 14 }}>Graba el partido desde esta computadora, una tablet o un teléfono. Cada acción registrada queda enlazada al video automáticamente.</p>
+        {!supported ? (
+          <div className="rec-stage rec-empty"><span>Este navegador no permite grabar video. Usa Chrome, Edge o Safari actualizados.</span></div>
+        ) : phase === 'idle' ? (
+          <div className="rec-stage rec-empty">
+            <span className="rec-empty-icon"><Icon name="video" size={34} /></span>
+            <b>Graba el partido desde esta computadora, una tablet o un teléfono</b>
+            <span>La grabación se sube mientras grabas; si se corta la conexión, continúa al volver.</span>
             <button className="btn btn-primary" onClick={() => open()}>Activar cámara</button>
-          </>
+          </div>
         ) : phase === 'done' && done ? (
           <>
-            <div className="alert alert-info" style={{ margin: 0 }}>Grabación guardada: {done.durationMs ? fmtMs(done.durationMs) : ''} · {mb(done.sizeBytes)}. Las acciones ya están sincronizadas.</div>
-            <div className="row-wrap">
-              <Link className="btn btn-primary" to={`/analysis?match=${matchId}&video=${done.id}`} data-testid="rec-analyze">Analizar grabación</Link>
-              <button className="btn" onClick={close}>Cerrar cámara</button>
+            <div className="rec-stage rec-empty">
+              <span className="rec-empty-icon ok">✓</span>
+              <b>Grabación guardada · {done.durationMs ? fmtMs(done.durationMs) : ''} · {mb(done.sizeBytes)}</b>
+              <span>Las acciones ya están sincronizadas con el video.</span>
+              <div className="row-wrap" style={{ justifyContent: 'center' }}>
+                <Link className="btn btn-primary" to={`/analysis?match=${matchId}&video=${done.id}`} data-testid="rec-analyze">Analizar grabación</Link>
+                <button className="btn" onClick={close}>Cerrar cámara</button>
+              </div>
             </div>
           </>
         ) : (
           <>
-            <VideoPlayer stream={stream} />
-            {phase === 'preview' && (
-              <div className="row-wrap">
-                {cams.length > 1 && (
-                  <select className="input input-sm" style={{ maxWidth: 220 }} value={cam} onChange={(e) => void open(e.target.value)} aria-label="Cámara">
-                    {cams.map((c, i) => <option key={c.deviceId} value={c.deviceId}>{c.label || `Cámara ${i + 1}`}</option>)}
-                  </select>
-                )}
-                <input className="input input-sm" style={{ maxWidth: 200 }} value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Nombre de la grabación" maxLength={80} />
-                <button className="btn btn-primary" onClick={start} data-testid="rec-start" disabled={!label.trim()}>● Grabar</button>
-                <button className="btn btn-ghost" onClick={close}>Cancelar</button>
-              </div>
-            )}
-            {(phase === 'recording' || phase === 'finishing') && (
-              <div className="row-wrap">
-                <button className="btn btn-danger" onClick={stop} disabled={phase === 'finishing'} data-testid="rec-stop">{phase === 'finishing' ? 'Guardando…' : '■ Detener y guardar'}</button>
-                <span className="num faint" style={{ fontSize: 13 }} data-testid="rec-net">Subido {mb(net.sent)}{net.queued ? ` · en espera ${mb(net.queued)}` : ''}</span>
-              </div>
-            )}
+            <VideoPlayer stream={stream} className="rec-stage"
+              badge={phase === 'recording' ? <span className="rec-dot">● REC {fmtMs(startedAt ? now - startedAt : 0)}</span> : label} />
+            <div className="rec-toolbar">
+              {phase === 'preview' && (
+                <>
+                  {cams.length > 1 && (
+                    <label className="rec-field">
+                      <span>Cámara</span>
+                      <select className="input" value={cam} onChange={(e) => void open(e.target.value)} aria-label="Cámara">
+                        {cams.map((c, i) => <option key={c.deviceId} value={c.deviceId}>{c.label || `Cámara ${i + 1}`}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <label className="rec-field">
+                    <span>Nombre</span>
+                    <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} aria-label="Nombre de la grabación" maxLength={80} />
+                  </label>
+                  <div className="rec-actions">
+                    <button className="btn btn-ghost" onClick={close}>Cancelar</button>
+                    <button className="btn btn-danger rec-btn" onClick={start} data-testid="rec-start" disabled={!label.trim()}>● Grabar</button>
+                  </div>
+                </>
+              )}
+              {recording && (
+                <>
+                  <span className="num faint rec-net" data-testid="rec-net">Subido {mb(net.sent)}{net.queued ? ` · en espera ${mb(net.queued)}` : ''}</span>
+                  <div className="rec-actions">
+                    <button className="btn btn-danger rec-btn" onClick={stop} disabled={phase === 'finishing'} data-testid="rec-stop">{phase === 'finishing' ? 'Guardando…' : '■ Detener y guardar'}</button>
+                  </div>
+                </>
+              )}
+            </div>
             {net.err && <div className="alert alert-warning" style={{ margin: 0 }}>{net.err}</div>}
           </>
         )}
