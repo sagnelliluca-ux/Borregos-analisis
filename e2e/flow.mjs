@@ -51,6 +51,7 @@ if ((await team()) !== 'MTY') fail('should start on the serving team');
 if (await enabled('RECEPCIÓN') || await enabled('ATAQUE')) fail('only SAQUE should be possible');
 await page.getByRole('button', { name: /^3 Alan Alvarado/ }).click();
 await page.getByRole('button', { name: /^Ace/ }).click();
+await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
 step('starts on the serving team (MTY) with only SAQUE available; ace registered');
 
@@ -68,6 +69,7 @@ step('ace → switched to PRUE, only reception "Error" (player picked) → point
 // 3. Positive serve → PRUE reception limited to Negativa / Positiva.
 await page.getByRole('button', { name: /^5 Jesus Rodrigues/ }).click();
 await page.getByRole('button', { name: /^Saque positivo/ }).click();
+await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
 await expectBanner(/Ahora: Recepción de PRUE/);
 await page.getByRole('button', { name: /^8 Raúl Cruz/ }).click();
@@ -105,6 +107,7 @@ step('dig → counter-attack kill → 2-0, MTY serves');
 // 6. Serve error → point to PRUE, PRUE serves next.
 await page.getByRole('button', { name: /^3 Alan Alvarado/ }).click();
 await page.getByRole('button', { name: /^Error de saque/ }).click();
+await page.getByTestId('serve-skip').click(); // serve: evaluation → (optional arrow) → saved
 await register();
 await expectBanner(/Ahora: Saque de PRUE/);
 if ((await team()) !== 'PRUE' || (await score()) !== '2-1') fail('after serve error: ' + (await team()) + ' ' + (await score()));

@@ -808,3 +808,45 @@ a.ritem.ritem-main { padding: 8px 10px; }
 /* Set start (lineups) in the controller: full width, scrollable. */
 .scout-setup { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 40px; width: 100%; max-width: 1180px; margin: 0 auto; text-align: left; }
 @media (max-width: 600px) { .scout-setup { padding: 12px 12px 40px; } }
+
+/* ───── Controller: no scrolling to record (iPad / iPhone) ───── */
+.scout-body.wide > section.arrow-step { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.scout-body:not(.wide):has(> section.arrow-step) { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 10px; }
+.scout-body:not(.wide) > section.arrow-step { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.arrow-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.arrow-head .chip { min-height: 38px; padding: 0 14px; font-size: 14px; }
+.arrow-eval { display: inline-flex; align-items: center; gap: 8px; font: 700 17px var(--font); }
+.arrow-eval::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); }
+.serve-draw.fill { flex: 1; min-height: 0; max-width: none; }
+.serve-draw.fill .serve-court.drawing { flex: 1; min-height: 0; height: 100%; max-height: none; width: auto; }
+/* Compact status row and result buttons so the three steps fit on one screen. */
+.scout-status { padding-top: 6px; }
+.scout-status .server-card { padding: 6px 12px; }
+.scout-status .server-main b { font-size: 15px; }
+.scout-status .rot-panel { padding: 6px 8px; gap: 4px; }
+.scout-status .rot-cell { min-height: 30px; }
+.scout-status .rot-cell .rot-n { font-size: 15px; }
+.scout-status .rot-head .chip { min-height: 28px; }
+.scout-body.wide .result-btn { min-height: 58px; padding: 8px 14px; }
+.scout-body.wide .result-btn .label { font-size: 16px; }
+.scout-body.wide .skill-btn { min-height: 64px; }
+@media (max-width: 899px) {
+  .scout-body:not(.wide) { padding-bottom: 14px; }
+  .result-btn { min-height: 60px; }
+  /* Phone: server and rotation share one slim row; the rotation keeps the court shape (P4 P3 P2 / P5 P6 P1). */
+  .scout-status { grid-template-columns: minmax(0, 1fr) 132px; gap: 8px; padding: 6px 12px 0; }
+  .scout-status .server-card { border-left-width: 4px; padding: 6px 10px; }
+  .scout-status .server-meta { display: none; }
+  .scout-status .server-ball { display: none; }
+  .scout-status .rot-panel { padding: 4px; border-radius: 12px; }
+  .scout-status .rot-head b, .scout-status .rot-head .badge, .scout-status .rot-head .team-abbr { display: none; }
+  .scout-status .rot-head .chip { min-height: 24px; padding: 0 8px; font-size: 11px; }
+  .scout-status .rot-head:not(:has(.chip)) { display: none; }
+  .scout-status .rot-grid { gap: 2px; padding: 3px; border-radius: 8px; }
+  .scout-status .rot-net { height: 2px; }
+  .scout-status .rot-cell { min-height: 22px; border-radius: 5px; }
+  .scout-status .rot-cell .rot-p, .scout-status .rot-cell .rot-r { display: none; }
+  .scout-status .rot-cell .rot-n { font-size: 13px; }
+  .scout-status .rot-note { display: none; }
+  .scout-status .rot-panel:has(.rot-libero) { grid-column: 1 / -1; }
+}

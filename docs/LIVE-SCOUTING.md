@@ -12,8 +12,9 @@
    primero?» y **Confirmar e iniciar set**. Se parte de la alineación guardada del equipo, si existe.
 5. Registro: **Jugador → Acción → Valoración**. **Tocar la valoración guarda la acción** (no hay botón
    «Registrar»): actualiza marcador, rally, rotación y estadísticas y se sincroniza con los demás dispositivos.
-   En el saque el **sacador lo identifica el sistema** (P1 del equipo que saca) y se puede **dibujar la flecha
-   del saque** antes de valorar. «Deshacer» (abajo, siempre visible) anula la última acción del dispositivo.
+   En el saque el **sacador lo identifica el sistema** (P1 del equipo que saca): se valora y después se
+   **dibuja la flecha**, que se guarda al soltar el dedo («Guardar sin dirección» para omitirla). En iPad y en
+   iPhone jugador, acción y valoraciones caben en pantalla sin hacer scroll. «Deshacer» (abajo, siempre visible) anula la última acción del dispositivo.
 6. El ordenador muestra marcador, sacador actual, rotación de ambos equipos, líbero, estadísticas por jugador y
    equipo y el feed de rallies, con **Corregir** y **Anular** por acción. *Cerrar sesión compartida* desconecta
    todos los móviles.

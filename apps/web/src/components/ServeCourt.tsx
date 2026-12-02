@@ -60,8 +60,10 @@ const DEFAULT_START = fromCourtMetres(8, 19.2);
  * Draw the serve as an arrow: press where the serve starts and drag to where it lands (mouse, finger or
  * Apple Pencil). A single tap draws from the default service position. Draw again to correct it.
  */
-export function ServeDraw({ value, onChange, receiver, server, color }: {
+export function ServeDraw({ value, onChange, receiver, server, color, fill }: {
   value: ServePath | null; onChange: (p: ServePath | null) => void; receiver: string; server: string; color: string;
+  /** Take all the remaining height of the column (controller arrow step). */
+  fill?: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [live, setLive] = useState<ServePath | null>(null);
@@ -75,7 +77,7 @@ export function ServeDraw({ value, onChange, receiver, server, color }: {
   };
   const shown = live ?? value;
   return (
-    <div className="serve-draw" data-testid="serve-draw">
+    <div className={`serve-draw ${fill ? 'fill' : ''}`} data-testid="serve-draw">
       <ServeCourtSvg svgRef={svg} interactive label="Dibuja la dirección del saque" top={receiver} bottom={`${server} · saque`}
         onPointer={{
           onPointerDown: (e) => { e.preventDefault(); svg.current!.setPointerCapture(e.pointerId); const p = pt(e); setLive({ x1: p.x, y1: p.y, x2: p.x, y2: p.y }); },

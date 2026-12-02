@@ -121,6 +121,7 @@ await phone.getByRole('button', { name: 'SAQUE' }).click();
 await shot(phone, 'live-04-phone-results');
 const t0 = Date.now();
 await phone.getByRole('button', { name: /^Ace/ }).click(); // saved on the tap
+await phone.getByTestId('serve-skip').click();
 await until(async () => (await pts('H')) === 1, 'desktop score H=1');
 step(`phone recorded an ace → desktop score 1-0 in ${Date.now() - t0} ms`);
 await phone.getByText('1 · Jugador').waitFor(); // back to player selection immediately
@@ -140,6 +141,7 @@ step('iPad recorded opponent kill → desktop and phone show 1-1');
 await ipad.getByRole('button', { name: /^EQUIPO/ }).click();
 await ipad.getByRole('button', { name: 'SAQUE' }).click();
 await ipad.getByRole('button', { name: /^Ace/ }).click();
+await ipad.getByTestId('serve-skip').click();
 await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'RECEPCIÓN' }).click();
 await phone.getByRole('button', { name: /^Error/ }).click();
@@ -171,6 +173,7 @@ await phone.getByRole('button', { name: '‹ Atrás' }).click();
 await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'SAQUE' }).click();
 await phone.getByRole('button', { name: /^Error de saque/ }).click();
+await phone.getByTestId('serve-skip').click();
 await until(async () => (await pts('A')) === 3, 'serve error counted');
 await phone.locator('.scout-toast').getByRole('button', { name: 'Deshacer' }).click();
 await until(async () => (await pts('A')) === 2, 'undo applied on desktop');
@@ -182,7 +185,9 @@ await ipad.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await ipad.getByRole('button', { name: 'SAQUE' }).click();
 await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'SAQUE' }).click();
-await Promise.all([ipad.getByRole('button', { name: /^Saque positivo/ }).click(), phone.getByRole('button', { name: /^Saque positivo/ }).click()]);
+await ipad.getByRole('button', { name: /^Saque positivo/ }).click();
+await phone.getByRole('button', { name: /^Saque positivo/ }).click();
+await Promise.all([ipad.getByTestId('serve-skip').click(), phone.getByTestId('serve-skip').click()]);
 await desk.getByText(/Posible duplicado/).waitFor();
 step('same action sent simultaneously from iPhone and iPad → both stored, flagged as possible duplicate');
 

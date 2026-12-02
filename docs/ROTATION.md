@@ -60,8 +60,10 @@ si se registra, aparece como aviso. Las acciones del líbero guardan la posició
 
 ## Dirección del saque
 
-Se dibuja con ratón, dedo o Apple Pencil (pointer events) arrastrando del punto de saque al de caída; un toque
-marca solo la caída. Se puede borrar y redibujar antes de valorar. Se guarda en `extras.serve`
+Orden: jugador (automático: el sacador) → acción → **valoración** → **flecha**. Tras tocar la valoración, la
+pista ocupa la columna; se dibuja con ratón, dedo o Apple Pencil (pointer events) arrastrando del punto de saque
+al de caída y **al soltar se guarda** (mientras se arrastra se corrige; un toque marca solo la caída). «Cambiar»
+vuelve a las valoraciones; «Guardar sin dirección» guarda sin flecha. Se guarda en `extras.serve`
 `{x1,y1,x2,y2}` normalizado a la pista completa con zonas libres (12 × 24 m, receptor arriba, sacador abajo) junto
 con sacador, rotación, set, rally y hora (sincronizada con el video). La zona de caída (vista del receptor)
 rellena `endZone`. En **Análisis → Mapa de saques** se ven todas las flechas filtradas por jugador, partido,

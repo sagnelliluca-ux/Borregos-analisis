@@ -97,31 +97,33 @@ step('set confirmed with both 5-1 lineups and MTY serving');
 const server = page.getByTestId('current-server');
 await server.waitFor();
 if ((await server.getAttribute('data-player')) !== ids.H1) fail('first server must be the home P1 (setter)');
-await page.getByTestId('serve-draw').waitFor();
 if (await page.getByTestId('register').count()) fail('the REGISTER button must be gone');
-const box = await page.getByTestId('serve-draw').locator('svg').boundingBox();
-await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.95);
-await page.mouse.down();
-await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5, { steps: 5 });
-await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.15, { steps: 5 });
-await page.mouse.up();
-const landing = await page.getByTestId('serve-landing').innerText();
-if (!/Zona 1/.test(landing)) fail('arrow to the receiver back-right should land in zone 1: ' + landing);
-// Correct the arrow before saving: redraw to the other corner.
-await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.95);
-await page.mouse.down();
-await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.2, { steps: 8 });
-await page.mouse.up();
-if (!/Zona 5/.test(await page.getByTestId('serve-landing').innerText())) fail('corrected arrow should land in zone 5');
-await shot(page, 'rot-02-serve-arrow');
+// Player → action → evaluation all visible at once, with no scrolling (iPad landscape / desktop).
+const inView = async (p, loc) => { const b = await loc.boundingBox(); const v = p.viewportSize(); return !!b && b.y >= 0 && b.y + b.height <= v.height; };
+for (const name of [/^Ace/, /^Saque positivo/, /^Permite organizar/, /^Error de saque/]) {
+  if (!(await inView(page, page.getByRole('button', { name })))) fail('evaluation not visible without scrolling: ' + name);
+}
+await page.getByRole('button', { name: /^Ace/ }).click();          // evaluation first…
+await page.getByTestId('serve-draw').waitFor();
+await page.getByRole('button', { name: 'Cambiar' }).click();       // …can be changed before drawing
 await page.getByRole('button', { name: /^Saque positivo/ }).click();
+await page.getByTestId('serve-draw').waitFor();
+if (!(await inView(page, page.getByTestId('serve-draw').locator('svg')))) fail('serve court must fit on screen');
+await shot(page, 'rot-02-serve-arrow');
+const box = await page.getByTestId('serve-draw').locator('svg').boundingBox();
+// …then the arrow: the action is saved when the finger / mouse is lifted.
+await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.95);
+await page.mouse.down();
+await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
+await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.2, { steps: 5 });
+await page.mouse.up();
 await page.waitForFunction(() => document.querySelector('.scout-toast')?.textContent?.includes('Saque'));
 const ops = async () => page.evaluate(async (m) => (await (await fetch(`/api/live/${m}/ops?after=0`)).json()).ops, seed.match);
 await page.waitForTimeout(800);
 let list = await ops();
 const serveOp = list.find((o) => o.payload.type === 'action' && o.payload.skill === 'serve');
 if (!serveOp || serveOp.payload.playerId !== ids.H1 || !serveOp.payload.extras?.serve || serveOp.payload.extras.endZone !== 5) fail('serve op: ' + JSON.stringify(serveOp?.payload));
-step('server auto-selected (P1), arrow drawn and corrected, saved on tapping the evaluation with endZone from the arrow');
+step('server auto-selected (P1); evaluation visible without scroll → arrow drawn → saved on release with endZone from the arrow');
 
 // Reception (AGU) → AGU attack kill → side-out: AGU rotates once, former P2 serves.
 await page.getByRole('button', { name: /^4 Raúl Recibe A/ }).click();
@@ -138,8 +140,8 @@ step('side-out: AGU rotates once (setter P5 → P4), its former P2 (opposite) is
 
 // ── 3. Serving team wins: same server, no rotation ──
 for (let i = 0; i < 2; i++) {
-  await page.getByTestId('serve-draw').waitFor();
   await page.getByRole('button', { name: /^Ace/ }).click();
+  await page.getByTestId('serve-skip').click(); // save without drawing
   await page.getByRole('button', { name: /^1 Sergio Setter H/ }).click(); // reception error (mirror) by MTY
   await page.getByTestId('score-away').filter({ hasText: String(2 + i) }).waitFor();
 }
@@ -147,8 +149,8 @@ if ((await server.getAttribute('data-player')) !== awayP2 || (await page.getByTe
 step('AGU wins 2 rallies on serve: same server, still rotation 4');
 
 // ── 4. Undo a rally with point + rotation ──
-await page.getByTestId('serve-draw').waitFor();
 await page.getByRole('button', { name: /^Error de saque/ }).click(); // MTY gets the serve back → MTY rotates
+await page.getByTestId('serve-skip').click();
 await page.waitForFunction((id) => document.querySelector('[data-testid="current-server"]')?.getAttribute('data-player') === id, ids.H3);
 await page.getByTestId('rotation-indicator-H').filter({ hasText: 'Rotación 6' }).waitFor();
 step('serve error → MTY wins the serve back, rotates once: setter P1 → P6, OH from P2 serves');
@@ -174,6 +176,31 @@ const arrows = await page.getByTestId('serve-arrow').count();
 if (arrows !== 1) fail('one drawn serve expected in the map, got ' + arrows);
 await shot(page, 'rot-05-serve-map');
 step('analysis: serve map shows the drawn serve');
+
+// ── 6b. No scrolling to record on iPad landscape and iPhone ──
+for (const [w, h, label] of [[1180, 820, 'iPad'], [390, 844, 'iPhone']]) {
+  const d = await ctx.newPage();
+  watch(d);
+  await d.setViewportSize({ width: w, height: h });
+  await d.goto(`${BASE}/scout/${seed.match}`);
+  await d.getByRole('button', { name: /^Ace/ }).waitFor();
+  for (const name of [/^Ace/, /^Saque positivo/, /^Permite organizar/, /^Error de saque/]) {
+    if (!(await inView(d, d.getByRole('button', { name })))) { await shot(d, `rot-err-${label}`); fail(`${label}: evaluation not visible without scrolling: ${name}`); }
+  }
+  await shot(d, `rot-07-${label}-serve`);
+  if (label === 'iPhone') {
+    await d.getByRole('button', { name: /^Ace/ }).click();
+    await d.getByTestId('serve-draw').waitFor();
+    if (!(await inView(d, d.getByTestId('serve-draw').locator('svg'))) || !(await inView(d, d.getByTestId('serve-skip')))) { await shot(d, 'rot-err-iphone-arrow'); fail('iPhone: serve court must fit'); }
+    await shot(d, 'rot-08-iPhone-arrow');
+    // A finger tap on the court marks the landing point and saves.
+    const b2 = await d.getByTestId('serve-draw').locator('svg').boundingBox();
+    await d.mouse.click(b2.x + b2.width * 0.5, b2.y + b2.height * 0.2);
+    await d.getByRole('button', { name: /^1 Sergio Setter H/ }).waitFor(); // reception error by MTY expected next
+  }
+  await d.close();
+  step(`${label} ${w}×${h}: player, action and evaluations fit; serve arrow fits too`);
+}
 
 // ── 7. Phone: lineup screen fits ──
 const m2 = await page.evaluate(async (s) => {

@@ -13,8 +13,8 @@ import type { RosterPlayer } from '../lib/live/useLiveMatch';
 import { POSITION_ABBR_ES } from '../lib/i18n';
 import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
 
-/** player → skill → evaluation. The evaluation tap saves the action (details and serve arrow are set before it). */
-type Step = 'player' | 'skill' | 'result';
+/** player → skill → evaluation (saves). Serve with arrow on: evaluation → arrow, saved when the finger lifts. */
+type Step = 'player' | 'skill' | 'result' | 'arrow';
 interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
 interface Settings { auto: boolean; drawServe: boolean; ask: Record<ExtraKey, boolean> }
 
@@ -151,7 +151,13 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     setDraft({ playerId: id, extras: {} }); setStep('skill');
   }
   /** Tapping the evaluation saves the action at once (no extra confirmation step). */
-  function choose(base: Draft, _s: SkillDef | undefined, e: EvaluationDef) {
+  function choose(base: Draft, _s: SkillDef | undefined, e: EvaluationDef, arrowDone = false) {
+    // Serve: after the evaluation the court takes the whole column; lifting the finger saves.
+    if (base.skill === 'serve' && settings.drawServe && !arrowDone && base.playerId !== undefined) {
+      setDraft({ ...base, evaluation: e.code });
+      setStep('arrow');
+      return;
+    }
     const extras = { ...base.extras };
     // The drawn serve gives the landing zone unless the scout set one explicitly.
     if (base.skill === 'serve' && extras.serve && extras.endZone == null) {
@@ -162,11 +168,15 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   }
   function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
   function pickResult(e: EvaluationDef) { choose(draft, skill, e); }
+  function saveServe(path: ServePath | null) {
+    const e = skill?.evaluations.find((x) => x.code === draft.evaluation);
+    if (e) choose({ ...draft, extras: { ...draft.extras, serve: path } }, skill, e, true);
+  }
   function back() {
-    if (step === 'result') setStep(draft.skill === 'serve' && serveExpected && serverId ? 'result' : 'skill');
+    if (step === 'arrow') setStep('result');
+    else if (step === 'result') setStep(draft.skill === 'serve' && serveExpected && serverId ? 'result' : 'skill');
     else if (step === 'skill') setStep('player');
   }
-  const setServe = (p: ServePath | null) => setDraft((d) => ({ ...d, extras: { ...d.extras, serve: p } }));
 
   /** Undo the most recent op from THIS device that is still in effect. */
   async function undoLast() {
@@ -273,17 +283,24 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
               </div>
             </section>
           )}
-          {(wide || step === 'result') && (
+          {(wide || step === 'result' || step === 'arrow') && step === 'arrow' && skill && (
+            <section aria-label="Dirección del saque" className="arrow-step">
+              <div className="scout-col-title">4 · Dirección del saque <span style={{ textTransform: 'none', letterSpacing: 0 }}>— se guarda al soltar</span></div>
+              <div className="arrow-head">
+                <span className={`arrow-eval tone-${findEvaluation(boot.dictionary, skill.key, draft.evaluation ?? '')?.tone ?? 'neutral'}`}>{findEvaluation(boot.dictionary, skill.key, draft.evaluation ?? '')?.label}</span>
+                <button className="chip" onClick={() => setStep('result')}>Cambiar</button>
+                <span style={{ flex: 1 }} />
+                <button className="chip" onClick={() => saveServe(null)} data-testid="serve-skip">Guardar sin dirección</button>
+              </div>
+              <ServeDraw fill value={null} onChange={(p) => { if (p) saveServe(p); }} color={teamColor(boot, side)}
+                receiver={teamShort(boot, other(side))} server={(() => { const p = draft.playerId ? players.get(draft.playerId) : null; return p ? `#${p.jerseyNumber} ${p.lastName}` : teamShort(boot, side); })()} />
+            </section>
+          )}
+          {(wide || step === 'result') && step !== 'arrow' && (
             <section aria-label="Resultado">
               {(wide || step === 'result') && (
                 <>
-                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— se guarda al tocar</span></div>
-                  {skill?.key === 'serve' && settings.drawServe && draft.playerId !== undefined && (
-                    <div style={{ marginBottom: 12 }}>
-                      <ServeDraw value={draft.extras.serve ?? null} onChange={setServe} color={teamColor(boot, side)}
-                        receiver={teamShort(boot, other(side))} server={(() => { const p = draft.playerId ? players.get(draft.playerId) : null; return p ? `#${p.jerseyNumber} ${p.lastName}` : teamShort(boot, side); })()} />
-                    </div>
-                  )}
+                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— {skill?.key === 'serve' && settings.drawServe ? 'después dibuja la flecha' : 'se guarda al tocar'}</span></div>
                   {skill && askExtras(skill).length > 0 && draft.playerId !== undefined && (
                     <div style={{ marginBottom: 12 }}><Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} /></div>
                   )}
