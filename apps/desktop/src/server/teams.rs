@@ -194,16 +194,24 @@ fn roster_lite(roster: &[Value]) -> Vec<lineup::RosterLite> {
 
 pub fn load_lineup(c: &Connection, team: &str, season: &str) -> ApiResult<Value> {
     let mut slots: [Option<String>; 6] = Default::default();
-    let mut st = c.prepare_cached("SELECT slot, player_id FROM team_default_lineups WHERE team_id=?1 AND season_id=?2")?;
-    let rows: Vec<(i64, String)> = st.query_map((team, season), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    for (slot, pid) in &rows { if (1..=6).contains(slot) { slots[(*slot - 1) as usize] = Some(pid.clone()); } }
+    let mut st = c.prepare_cached("SELECT slot, player_id, role, system FROM team_default_lineups WHERE team_id=?1 AND season_id=?2")?;
+    let rows: Vec<(i64, String, Option<String>, Option<String>)> = st.query_map((team, season), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+    let mut roles: HashMap<String, String> = HashMap::new();
+    let mut system: Option<String> = None;
+    for (slot, pid, role, sys) in &rows {
+        if (1..=6).contains(slot) { slots[(*slot - 1) as usize] = Some(pid.clone()); }
+        if let Some(r) = role { roles.insert(pid.clone(), r.clone()); }
+        if sys.is_some() { system = sys.clone(); }
+    }
     let mut st = c.prepare_cached("SELECT player_id FROM team_default_liberos WHERE team_id=?1 AND season_id=?2")?;
     let liberos: Vec<String> = st.query_map((team, season), |r| r.get(0))?.collect::<Result<_, _>>()?;
     let is_set = !rows.is_empty();
     // Re-validate on every read: roster edits may have made a saved lineup invalid.
-    let issues = if is_set { lineup::validate(&slots, &liberos, &roster_lite(&load_roster(c, team, season)?)) } else { vec![] };
+    let sys = system.clone().unwrap_or_else(|| "5-1".into());
+    let issues = if is_set { lineup::validate_with_roles(&slots, &liberos, &roster_lite(&load_roster(c, team, season)?), (!roles.is_empty()).then_some(&roles), &sys) } else { vec![] };
     let slots_json: serde_json::Map<String, Value> = (1..=6).map(|s| (s.to_string(), json!(slots[s - 1]))).collect();
-    Ok(json!({ "slots": slots_json, "liberos": liberos, "isSet": is_set, "issues": issues }))
+    let roles_json = if roles.is_empty() { Value::Null } else { json!(roles) };
+    Ok(json!({ "slots": slots_json, "liberos": liberos, "roles": roles_json, "system": system, "isSet": is_set, "issues": issues }))
 }
 
 async fn get_lineup(State(s): State<St>, u: User, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
@@ -232,18 +240,33 @@ async fn put_lineup(State(s): State<St>, u: User, Path(id): Path<String>, b: Byt
         Some(Value::Array(a)) if a.len() > 2 => { v.custom("liberos", "Máximo 2 elementos"); vec![] }
         _ => { v.custom("liberos", "Tipo de dato no válido"); vec![] }
     };
+    const ROLES: [&str; 6] = ["S", "OPP", "OH1", "OH2", "MB1", "MB2"];
+    let roles: HashMap<String, String> = match b.get("roles") {
+        None | Some(Value::Null) => HashMap::new(),
+        Some(Value::Object(o)) if o.iter().all(|(k, x)| super::validate::is_uuid(k) && x.as_str().map_or(false, |r| ROLES.contains(&r))) =>
+            o.iter().map(|(k, x)| (k.clone(), x.as_str().unwrap().to_string())).collect(),
+        _ => { v.custom("roles", "Rol no válido"); HashMap::new() }
+    };
+    let system = match b.get("system") {
+        None | Some(Value::Null) => "5-1".to_string(),
+        Some(Value::String(x)) if x == "5-1" || x == "custom" => x.clone(),
+        _ => { v.custom("system", "Opción no válida"); "5-1".into() }
+    };
+    if roles.keys().any(|p| !slots.iter().any(|s| s.as_deref() == Some(p.as_str()))) { v.custom("roles", "Los roles solo se asignan a titulares"); }
     v.finish()?;
     let mut c = db::lock(&s.db);
     let tx = c.transaction()?;
     assert_owned(&tx, "teams", &id, &u.org_id, "Equipo")?;
     assert_owned(&tx, "seasons", &season, &u.org_id, "Temporada")?;
     let roster = load_roster(&tx, &id, &season)?;
-    let errors: Vec<Value> = lineup::validate(&slots, &liberos, &roster_lite(&roster)).into_iter().filter(|i| i["level"] == "error").collect();
+    let errors: Vec<Value> = lineup::validate_with_roles(&slots, &liberos, &roster_lite(&roster), (!roles.is_empty()).then_some(&roles), &system).into_iter().filter(|i| i["level"] == "error").collect();
     if !errors.is_empty() { return Err(ApiError::new(422, "La alineación no es válida").with_details(Value::Array(errors))); }
     tx.execute("DELETE FROM team_default_lineups WHERE team_id=?1 AND season_id=?2", (&id, &season))?;
     tx.execute("DELETE FROM team_default_liberos WHERE team_id=?1 AND season_id=?2", (&id, &season))?;
     for (i, pid) in slots.iter().enumerate() {
-        tx.execute("INSERT INTO team_default_lineups(team_id, season_id, slot, player_id) VALUES (?1,?2,?3,?4)", (&id, &season, (i + 1) as i64, pid))?;
+        let role = pid.as_ref().and_then(|p| roles.get(p));
+        let sys = (!roles.is_empty()).then_some(&system);
+        tx.execute("INSERT INTO team_default_lineups(team_id, season_id, slot, player_id, role, system) VALUES (?1,?2,?3,?4,?5,?6)", (&id, &season, (i + 1) as i64, pid, role, sys))?;
     }
     for pid in &liberos { tx.execute("INSERT INTO team_default_liberos(team_id, season_id, player_id) VALUES (?1,?2,?3)", (&id, &season, pid))?; }
     let l = load_lineup(&tx, &id, &season)?;

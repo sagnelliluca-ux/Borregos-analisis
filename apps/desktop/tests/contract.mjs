@@ -183,6 +183,43 @@ check('system requires login', (await anon.get('/api/system')).status === 401);
 const dash = (await admin.get('/api/dashboard')).data;
 check('dashboard returns played event logs', Array.isArray(dash.played) && dash.played[0]?.ops.length === 22 && dash.counts.matches === 2, JSON.stringify(dash.counts));
 
+// ── Rotation engine: lineup roles, libero op, serve arrow ──
+const rteam = (await admin.post('/api/teams', { name: 'Rot', shortName: 'ROT' })).data.team.id;
+const rp = {};
+for (const [k, pos, n] of [['s', 'setter', 1], ['opp', 'opposite', 2], ['oh1', 'outside_hitter', 3], ['oh2', 'outside_hitter', 4], ['mb1', 'middle_blocker', 5], ['mb2', 'middle_blocker', 6], ['lib', 'libero', 10]]) {
+  rp[k] = (await admin.post('/api/players', { firstName: 'R', lastName: k, primaryPosition: pos })).data.player.id;
+  await admin.post(`/api/teams/${rteam}/roster`, { seasonId: season, playerId: rp[k], jerseyNumber: n, position: pos });
+}
+// Setter P1 → opposite P4; outsides P2/P5; middles P3/P6.
+const goodSlots = { 1: rp.s, 2: rp.oh1, 3: rp.mb1, 4: rp.opp, 5: rp.oh2, 6: rp.mb2 };
+const roles = { [rp.s]: 'S', [rp.opp]: 'OPP', [rp.oh1]: 'OH1', [rp.oh2]: 'OH2', [rp.mb1]: 'MB1', [rp.mb2]: 'MB2' };
+const okL = await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: goodSlots, liberos: [rp.lib], roles, system: '5-1' });
+check('5-1 lineup with roles saved', okL.status === 200 && okL.data.lineup.roles?.[rp.s] === 'S' && okL.data.lineup.system === '5-1' && okL.data.lineup.issues.length === 0, JSON.stringify(okL.data));
+const badDiag = await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: { ...goodSlots, 3: rp.opp, 4: rp.mb1 }, liberos: [], roles, system: '5-1' });
+check('setter/opposite not diagonal → 422', badDiag.status === 422 && badDiag.data.details.some((d) => d.code === 'setter_opposite'), JSON.stringify(badDiag.data));
+const badOH = await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: { ...goodSlots, 2: rp.mb1, 3: rp.oh1 }, liberos: [], roles, system: '5-1' });
+check('outsides/middles not diagonal → 422', badOH.status === 422 && ['outsides', 'middles'].every((c) => badOH.data.details.some((d) => d.code === c)));
+check('custom system skips 5-1 diagonals', (await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: { ...goodSlots, 2: rp.mb1, 3: rp.oh1 }, liberos: [], roles, system: 'custom' })).status === 200);
+check('bad role → 400', (await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: goodSlots, liberos: [], roles: { [rp.s]: 'KING' } })).status === 400);
+await admin.put(`/api/teams/${rteam}/lineup`, { seasonId: season, slots: goodSlots, liberos: [rp.lib], roles, system: '5-1' });
+const rmatch = (await admin.post('/api/matches', { seasonId: season, homeTeamId: rteam, awayTeamId: opp, scheduledAt: new Date().toISOString() })).data.match.id;
+const boot = (await admin.get(`/api/live/${rmatch}/bootstrap`)).data;
+check('bootstrap default lineup carries roles', boot.home.defaultLineup?.roles?.[rp.opp] === 'OPP' && boot.home.defaultLineup.system === '5-1', JSON.stringify(boot.home.defaultLineup));
+const dev = randomUUID();
+const H = { slots: goodSlots, liberos: [rp.lib], setterId: rp.s, roles, system: '5-1' };
+const rops = [
+  op(dev, { type: 'set.start', firstServe: 'A', lineups: { H, A: null } }),
+  op(dev, { type: 'libero', side: 'H', direction: 'in', liberoId: rp.lib, playerId: rp.mb2 }),
+  op(dev, { type: 'action', side: 'H', playerId: rp.s, skill: 'serve', evaluation: 'ace', extras: { endZone: 5, serve: { x1: 0.9, y1: 0.98, x2: 0.15, y2: 0.2 } } }),
+];
+const rr = await admin.post(`/api/live/${rmatch}/ops`, { ops: rops });
+const stored = (await admin.get(`/api/live/${rmatch}/ops?after=0`)).data.ops;
+check('libero op + roles + serve arrow accepted and stored', rr.status === 200 && stored.length === 3 && stored[0].payload.lineups.H.roles[rp.s] === 'S'
+  && stored[1].payload.type === 'libero' && stored[1].payload.playerId === rp.mb2 && stored[2].payload.extras.serve.x2 === 0.15, JSON.stringify(rr.data));
+check('serve arrow out of range → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'action', side: 'H', playerId: null, skill: 'serve', evaluation: 'ace', extras: { serve: { x1: 0, y1: 0, x2: 2, y2: 0 } } })] })).status === 400);
+check('serve arrow extra key → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'action', side: 'H', playerId: null, skill: 'serve', evaluation: 'ace', extras: { serve: { x1: 0, y1: 0, x2: 1, y2: 0, z: 1 } } })] })).status === 400);
+check('libero bad direction → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'libero', side: 'H', direction: 'sideways', liberoId: rp.lib, playerId: rp.mb2 })] })).status === 400);
+
 console.log(`${passed} passed, ${fails.length} failed`);
 if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }
 console.log('CONTRACT PASSED');

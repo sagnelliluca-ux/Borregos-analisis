@@ -19,19 +19,25 @@ const lineup = z.object({
   slots: z.object({ 1: slot, 2: slot, 3: slot, 4: slot, 5: slot, 6: slot }),
   liberos: z.array(pid).max(2).default([]),
   setterId: pid.nullish(),
+  roles: z.record(pid, z.enum(['S', 'OPP', 'OH1', 'OH2', 'MB1', 'MB2'])).refine((r) => Object.keys(r).length <= 6).nullish(),
+  system: z.enum(['5-1', 'custom']).nullish(),
 }).nullable();
+const unit = z.number().min(0).max(1);
+const servePath = z.object({ x1: unit, y1: unit, x2: unit, y2: unit }).strict();
 const extras = z.object({
   startZone: z.number().int().min(1).max(9).nullish(),
   endZone: z.number().int().min(1).max(9).nullish(),
   type: z.string().max(32).nullish(),
   blockers: z.number().int().min(0).max(3).nullish(),
   note: z.string().max(200).nullish(),
+  serve: servePath.nullish(),
 }).strict();
 const payload = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set.start'), firstServe: side, lineups: z.object({ H: lineup, A: lineup }) }),
   z.object({ type: z.literal('action'), side, playerId: pid.nullable(), skill: z.string().max(32), evaluation: z.string().max(32), extras: extras.optional() }),
   z.object({ type: z.literal('point'), side, reason: z.string().max(60).optional() }),
   z.object({ type: z.literal('substitution'), side, outId: pid, inId: pid }),
+  z.object({ type: z.literal('libero'), side, direction: z.enum(['in', 'out']), liberoId: pid, playerId: pid }),
   z.object({ type: z.literal('void'), targetId: id }),
   z.object({ type: z.literal('amend'), targetId: id, changes: z.object({ playerId: pid.nullable().optional(), evaluation: z.string().max(32).optional(), extras: extras.optional() }) }),
 ]);
@@ -218,10 +224,14 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
          FROM team_roster r JOIN players p ON p.id = r.player_id WHERE r.team_id=$1 AND r.season_id=$2 AND r.is_active ORDER BY r.jersey_number`,
         [teamId, season],
       );
-      const slots = await app.db.query('SELECT slot, player_id FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, season]);
+      const slots = await app.db.query('SELECT slot, player_id, role, system FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, season]);
       const libs = await app.db.query('SELECT player_id FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [teamId, season]);
       const defaultLineup = slots.rowCount === 6
-        ? { slots: Object.fromEntries(slots.rows.map((r) => [r.slot, r.player_id])), liberos: libs.rows.map((r) => r.player_id) }
+        ? {
+          slots: Object.fromEntries(slots.rows.map((r) => [r.slot, r.player_id])), liberos: libs.rows.map((r) => r.player_id),
+          roles: slots.rows.some((r) => r.role) ? Object.fromEntries(slots.rows.filter((r) => r.role).map((r) => [r.player_id, r.role])) : null,
+          system: slots.rows.find((r) => r.system)?.system ?? null,
+        }
         : null;
       return { roster: roster.rows, defaultLineup };
     };

@@ -6,7 +6,11 @@
  * scoreboard cannot disagree with the rallies, and corrections (void / amend) update
  * everything that depends on them. The same code runs on every device and the server.
  */
-import { rotate, type Lineup, type Slot, SLOTS } from './lineup.js';
+import {
+  SLOTS, courtOf, liberoMustLeave, rotateClockwise, serverOf, setterOf, slotOf, isFrontRow,
+  type LiberoIn, type LineupRole, type LineupSystem, type Slot,
+} from './rotation.js';
+type Lineup = Record<Slot, string>;
 import { findEvaluation, isMirror, type CodingDictionary, type Outcome } from './dictionary.js';
 
 export type Side = 'H' | 'A';
@@ -16,13 +20,24 @@ export interface MatchRules {
   bestOf: 1 | 3 | 5;
   setPoints: number;
   tiebreakPoints: number;
+  /** Competition rule: may the libero serve? FIVB 2025-2028: no (default). */
+  liberoCanServe?: boolean;
 }
 
+/** Rotational lineup of one team (who holds P1..P6) plus the libero currently on court. */
 export interface SideLineup {
   slots: Partial<Record<Slot, string>>;
   liberos: string[];
   setterId?: string | null;
+  /** Role of each starter (5-1 by default). Roles follow the player, not the position. */
+  roles?: Record<string, LineupRole> | null;
+  system?: LineupSystem | null;
+  /** Runtime only: libero replacing a back-row player (that player keeps the rotational position). */
+  libero?: LiberoIn | null;
 }
+
+/** Serve direction drawn by the scout, normalized to the full court (see docs/ROTATION.md). */
+export interface ServePath { x1: number; y1: number; x2: number; y2: number }
 
 export interface ActionExtras {
   startZone?: number | null;
@@ -30,6 +45,7 @@ export interface ActionExtras {
   type?: string | null;
   blockers?: number | null;
   note?: string | null;
+  serve?: ServePath | null;
 }
 
 export type OpPayload =
@@ -37,11 +53,13 @@ export type OpPayload =
   | { type: 'action'; side: Side; playerId: string | null; skill: string; evaluation: string; extras?: ActionExtras }
   | { type: 'point'; side: Side; reason?: string }
   | { type: 'substitution'; side: Side; outId: string; inId: string }
+  /** Libero replacement (not a substitution): 'in' = libero replaces a back-row player; 'out' = that player returns. */
+  | { type: 'libero'; side: Side; direction: 'in' | 'out'; liberoId: string; playerId: string }
   | { type: 'void'; targetId: string }
   | { type: 'amend'; targetId: string; changes: { playerId?: string | null; evaluation?: string; extras?: ActionExtras } };
 
 export type OpType = OpPayload['type'];
-export const OP_TYPES: OpType[] = ['set.start', 'action', 'point', 'substitution', 'void', 'amend'];
+export const OP_TYPES: OpType[] = ['set.start', 'action', 'point', 'substitution', 'libero', 'void', 'amend'];
 
 export interface MatchOp {
   /** Globally unique, generated on the device that created it. */
@@ -67,6 +85,8 @@ export interface ActionRecord {
   outcome: Outcome;
   extras: ActionExtras;
   rotation: number;
+  /** Rotational position held by the player at that moment (the libero: the replaced player's position). */
+  slot: Slot | null;
   servingSide: Side;
   scoreBefore: { H: number; A: number };
   createdAt: string;
@@ -140,8 +160,10 @@ export function setTarget(rules: MatchRules, setNumber: number): number {
 /** Rotation number of a side. With a known setter: the slot the setter stands in (P1..P6). */
 export function rotationOf(set: SetState, side: Side): number {
   const l = set.lineups[side];
-  if (l?.setterId) {
-    for (const s of SLOTS) if (l.slots[s] === l.setterId) return s;
+  const setter = l ? setterOf(l) : null;
+  if (l && setter) {
+    const s = slotOf(l.slots, setter);
+    if (s) return s;
   }
   // Unknown setter: follow the same 1 → 6 → 5 → … sequence from the starting rotation.
   return ((((0 - set.rotations[side]) % 6) + 6) % 6) + 1;
@@ -204,7 +226,11 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
       // Side-out: the receiving team wins the serve and rotates.
       set.rotations[winner]++;
       const l = set.lineups[winner];
-      if (l && isFull(l.slots)) l.slots = rotate(l.slots);
+      if (l && isFull(l.slots)) {
+        l.slots = rotateClockwise(l.slots);
+        // The libero leaves when its player reaches the front row, or would have to serve.
+        if (l.libero && liberoMustLeave(l.slots, l.libero, true, rules.liberoCanServe)) l.libero = null;
+      }
       set.servingSide = winner;
     }
     const target = setTarget(rules, set.number);
@@ -229,7 +255,10 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         if (state.phase === 'finished') { reject(op, 'El partido ya terminó'); break; }
         if (p.firstServe !== 'H' && p.firstServe !== 'A') { reject(op, 'Equipo al saque no válido'); break; }
         const clone = (l: SideLineup | null): SideLineup | null =>
-          l ? { slots: { ...l.slots }, liberos: [...(l.liberos ?? [])], setterId: l.setterId ?? null } : null;
+          l ? {
+            slots: { ...l.slots }, liberos: [...(l.liberos ?? [])], setterId: setterOf(l),
+            roles: l.roles ? { ...l.roles } : null, system: l.system ?? null, libero: null,
+          } : null;
         state.sets.push({
           number: state.sets.length + 1, firstServe: p.firstServe, score: { H: 0, A: 0 }, winner: null,
           servingSide: p.firstServe, lineups: { H: clone(p.lineups?.H ?? null), A: clone(p.lineups?.A ?? null) }, rotations: { H: 0, A: 0 },
@@ -278,6 +307,15 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
           .find((x) => x.deviceId !== rec.deviceId && x.side === rec.side && x.playerId === rec.playerId && x.skill === rec.skill
             && x.evaluation === rec.evaluation && Math.abs(Date.parse(x.createdAt) - Date.parse(rec.createdAt)) < DUPLICATE_WINDOW_MS);
         if (dup) state.warnings.push({ opId: op.id, message: 'Posible duplicado: la misma acción se registró desde otro dispositivo' });
+        const lu = set.lineups[a.side];
+        if (lu && a.playerId) {
+          if (a.skill === 'serve' && isFull(lu.slots) && serverOf(lu.slots) !== a.playerId)
+            state.warnings.push({ opId: op.id, message: 'El saque no corresponde al jugador en P1 según la rotación' });
+          if (lu.libero?.liberoId === a.playerId || (lu.liberos.includes(a.playerId) && !slotOf(lu.slots, a.playerId))) {
+            if (a.skill === 'serve' && !rules.liberoCanServe) state.warnings.push({ opId: op.id, message: 'El líbero no puede sacar (FIVB 19.3.1.3)' });
+            if (a.skill === 'block') state.warnings.push({ opId: op.id, message: 'El líbero no puede bloquear ni intentar bloquear (FIVB 19.3.1.3)' });
+          }
+        }
         rally.actionIds.push(op.id);
         state.actions.push(rec);
         actionsById.set(op.id, rec);
@@ -302,11 +340,38 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
         if (state.phase !== 'in_set' || !set) { reject(op, 'No hay ningún set en juego'); break; }
         const l = set.lineups[p.side];
         if (!l) { reject(op, 'No hay alineación registrada para este equipo'); break; }
-        const slot = SLOTS.find((s) => l.slots[s] === p.outId);
+        if (l.liberos.includes(p.outId) || l.liberos.includes(p.inId)) { reject(op, 'El líbero no entra ni sale por sustitución: usa el reemplazo de líbero'); break; }
+        if (l.libero?.replacedId === p.outId) { reject(op, 'Ese jugador está fuera por el líbero: primero debe volver a pista'); break; }
+        const slot = slotOf(l.slots, p.outId);
         if (!slot) { reject(op, 'El jugador que sale no está en pista'); break; }
-        if (SLOTS.some((s) => l.slots[s] === p.inId)) { reject(op, 'El jugador que entra ya está en pista'); break; }
+        if (slotOf(l.slots, p.inId)) { reject(op, 'El jugador que entra ya está en pista'); break; }
         l.slots = { ...l.slots, [slot]: p.inId };
         if (l.setterId === p.outId) l.setterId = p.inId;
+        // The substitute takes the rotational position AND the role of the player replaced.
+        if (l.roles?.[p.outId]) { const roles = { ...l.roles, [p.inId]: l.roles[p.outId]! }; delete roles[p.outId]; l.roles = roles; }
+        break;
+      }
+
+      case 'libero': {
+        const set = cur();
+        if (state.phase !== 'in_set' || !set) { reject(op, 'No hay ningún set en juego'); break; }
+        const l = set.lineups[p.side];
+        if (!l || !isFull(l.slots)) { reject(op, 'No hay alineación registrada para este equipo'); break; }
+        if (openRally) { reject(op, 'Los reemplazos de líbero se hacen con el balón fuera de juego'); break; }
+        if (!l.liberos.includes(p.liberoId)) { reject(op, 'Ese jugador no está registrado como líbero'); break; }
+        if (p.direction === 'in') {
+          if (l.libero && l.libero.liberoId === p.playerId) { l.libero = { liberoId: p.liberoId, replacedId: l.libero.replacedId }; break; } // libero ↔ libero
+          if (l.libero) { reject(op, 'Ya hay un líbero en pista'); break; }
+          const s = slotOf(l.slots, p.playerId);
+          if (!s) { reject(op, 'El jugador reemplazado no está en pista'); break; }
+          if (isFrontRow(s)) { reject(op, 'El líbero solo puede reemplazar a un jugador de zaguera'); break; }
+          if (s === 1 && set.servingSide === p.side && !rules.liberoCanServe) { reject(op, 'El líbero no puede sacar'); break; }
+          l.libero = { liberoId: p.liberoId, replacedId: p.playerId };
+        } else {
+          if (!l.libero || l.libero.liberoId !== p.liberoId) { reject(op, 'Ese líbero no está en pista'); break; }
+          if (l.libero.replacedId !== p.playerId) { reject(op, 'Solo puede volver el jugador al que reemplazó el líbero'); break; }
+          l.libero = null;
+        }
         break;
       }
 
@@ -320,7 +385,9 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
     outcome: Outcome, rally: RallyRecord, set: SetState, mirror: boolean, amended: boolean): ActionRecord {
     return {
       id: op.id, rallyId: rally.id, setNumber: set.number, side: a.side, playerId: a.playerId, skill: a.skill,
-      evaluation: a.evaluation, outcome, extras: a.extras, rotation: rotationOf(set, a.side), servingSide: set.servingSide,
+      evaluation: a.evaluation, outcome, extras: a.extras, rotation: rotationOf(set, a.side),
+      slot: (() => { const l = set.lineups[a.side]; return l ? slotOf(courtOf(l.slots, l.libero), a.playerId) : null; })(),
+      servingSide: set.servingSide,
       scoreBefore: { ...set.score }, createdAt: op.createdAt, deviceId: op.deviceId, pending: op.serverSeq == null, mirror, amended,
     };
   }
@@ -336,10 +403,19 @@ function dedupeById(ops: MatchOp[]): MatchOp[] {
   return [...m.values()];
 }
 
-/** Players currently on court for a side (empty if no lineup recorded). */
+/** Players currently on court for a side, libero included (empty if no lineup recorded). */
 export function onCourt(state: MatchState, side: Side): string[] {
   const set = state.sets[state.sets.length - 1];
   const l = set?.lineups[side];
   if (!l) return [];
-  return SLOTS.map((s) => l.slots[s]).filter((x): x is string => !!x);
+  const c = courtOf(l.slots, l.libero);
+  return SLOTS.map((s) => c[s]).filter((x): x is string => !!x);
+}
+
+/** Serving team and server (player in P1 of the rotational lineup) of the set in play. */
+export function currentServer(state: MatchState): { side: Side; playerId: string | null; rotation: number } | null {
+  const set = state.sets[state.sets.length - 1];
+  if (!set || state.phase !== 'in_set') return null;
+  const l = set.lineups[set.servingSide];
+  return { side: set.servingSide, playerId: l ? serverOf(l.slots) : null, rotation: rotationOf(set, set.servingSide) };
 }

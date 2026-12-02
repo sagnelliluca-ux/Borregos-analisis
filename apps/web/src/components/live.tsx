@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Switch } from './ui';
+import { LineupBuilder, draftFromLineup, draftIssues, draftToLineup, type LineupDraft } from './LineupBuilder';
 import { findEvaluation, findSkill, type OpPayload, type Side, type SideLineup, type MatchState } from '@volleyscope/domain';
 import type { SyncStatus } from '../lib/live/sync';
 import type { Bootstrap, RosterPlayer, TeamBoot } from '../lib/live/useLiveMatch';
@@ -51,13 +51,9 @@ export function describeAction(boot: Bootstrap, players: Map<string, RosterPlaye
   };
 }
 
-/** Lineup for a new set from the team's saved default (setter detected from roster roles). */
+/** Lineup for a new set from the team's saved default (roles saved, or inferred by the rules engine). */
 function lineupFromDefault(team: TeamBoot): SideLineup | null {
-  if (!team.defaultLineup) return null;
-  const slots = team.defaultLineup.slots as SideLineup['slots'];
-  const roles = new Map(team.roster.map((r) => [r.playerId, r.position]));
-  const setterId = Object.values(slots).find((id) => id && roles.get(id) === 'setter') ?? null;
-  return { slots, liberos: team.defaultLineup.liberos, setterId };
+  return team.defaultLineup ? draftToLineup(draftFromLineup(team.defaultLineup, team.roster)) : null;
 }
 
 export function setStartPayload(boot: Bootstrap, firstServe: Side, useLineups: boolean): OpPayload {
@@ -67,34 +63,57 @@ export function setStartPayload(boot: Bootstrap, firstServe: Side, useLineups: b
   };
 }
 
-/** "Who serves first" panel shown before every set; works on touch and desktop. */
+/**
+ * Before every set: starting lineup of each team (setter → setter's start → opposite on the diagonal →
+ * outsides → middles → liberos) and who serves first. Nothing is recorded until "Confirmar".
+ */
 export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
   boot: Bootstrap; state: MatchState; onStart: (p: OpPayload) => void; canWrite: boolean; big?: boolean;
 }) {
-  const [useLineups, setUseLineups] = useState(true);
   const n = state.sets.length + 1;
-  const hasDefaults = !!(boot.home.defaultLineup || boot.away.defaultLineup);
+  const [drafts, setDrafts] = useState<Record<Side, LineupDraft>>(() => ({
+    H: draftFromLineup(boot.home.defaultLineup, boot.home.roster), A: draftFromLineup(boot.away.defaultLineup, boot.away.roster),
+  }));
+  const [tab, setTab] = useState<Side>(ownSide(boot));
+  // The loser of the previous set serves first is not a rule; the coin toss decides set 1 and 5. Ask every time.
+  const [first, setFirst] = useState<Side | null>(null);
   if (!canWrite) return <div className="faint">Esperando a que se inicie el set {n}…</div>;
+  const issues = { H: draftIssues(drafts.H), A: draftIssues(drafts.A) };
+  const ready = !issues.H.length && !issues.A.length && !!first;
+  const confirm = () => {
+    if (!ready) return;
+    onStart({ type: 'set.start', firstServe: first!, lineups: { H: draftToLineup(drafts.H), A: draftToLineup(drafts.A) } });
+  };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div><div className="eyebrow">Set {n}</div><h2 style={{ fontSize: big ? 26 : 18 }}>¿Quién saca primero?</h2></div>
-      <div className="big-grid two">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="set-start">
+      <div><div className="eyebrow">Set {n}</div><h2 style={{ fontSize: big ? 26 : 18 }}>Alineación inicial</h2></div>
+      <div className="lb-team-tabs" role="tablist" aria-label="Equipo">
         {(['H', 'A'] as const).map((s) => (
-          <button key={s} className="big-btn" style={{ minHeight: 110 }} onClick={() => onStart(setStartPayload(boot, s, useLineups))}>
-            <span className="team-abbr" style={{ background: teamColor(boot, s), width: 40, height: 40, fontSize: 12, marginBottom: 6 }}>{teamShort(boot, s)}</span>
-            <span className="sub" style={{ color: 'var(--text)', fontWeight: 600 }}>{teamName(boot, s)} saca</span>
+          <button key={s} type="button" role="tab" aria-selected={tab === s} className={`lb-team-tab ${tab === s ? 'on' : ''}`} onClick={() => setTab(s)} data-testid={`lineup-tab-${s}`}>
+            <span className="team-abbr" style={{ background: teamColor(boot, s), width: 30, height: 30, fontSize: 10 }}>{teamShort(boot, s)}</span>
+            {teamName(boot, s)}
+            <span className={`st ${issues[s].length ? 'bad' : 'ok'}`}>{drafts[s].mode === 'none' ? 'Sin alineación' : issues[s].length ? 'Incompleta' : 'Lista ✓'}</span>
           </button>
         ))}
       </div>
-      {hasDefaults && (
-        <div className="toggle-row" style={{ textAlign: 'left' }}>
-          <span>Usar alineaciones iniciales guardadas<br /><span className="faint" style={{ fontSize: 13 }}>
-            {(['H', 'A'] as const).map((s) => `${teamShort(boot, s)}: ${teamOf(boot, s).defaultLineup ? 'sí' : 'no definida'}`).join(' · ')}
-          </span></span>
-          <Switch label="Usar alineaciones guardadas" checked={useLineups} onChange={setUseLineups} />
+      <LineupBuilder key={tab} roster={teamOf(boot, tab).roster} color={teamColor(boot, tab)} label={teamShort(boot, tab)}
+        value={drafts[tab]} onChange={(d) => setDrafts((x) => ({ ...x, [tab]: d }))} testId={`lineup-builder-${tab}`} />
+      <div className="lb-q">
+        <div className="lb-q-title">¿Quién saca primero?</div>
+        <div className="big-grid two">
+          {(['H', 'A'] as const).map((s) => (
+            <button key={s} type="button" className={`big-btn ${first === s ? 'selected' : ''}`} style={{ minHeight: 72 }} aria-pressed={first === s} onClick={() => setFirst(s)} data-testid={`first-serve-${s}`}>
+              <span className="sub" style={{ color: 'var(--text)', fontWeight: 600 }}>{teamName(boot, s)} saca</span>
+            </button>
+          ))}
         </div>
-      )}
-      {!hasDefaults && <p className="faint" style={{ margin: 0, fontSize: 13 }}>Sin alineaciones guardadas: el marcador y el saque funcionan igual; la rotación se cuenta por número de rotaciones.</p>}
+      </div>
+      <button type="button" className="register-btn" disabled={!ready} onClick={confirm} data-testid="set-confirm" style={{ opacity: ready ? 1 : 0.45 }}>
+        Confirmar e iniciar set {n}
+      </button>
+      {!ready && <div className="faint" style={{ fontSize: 13, textAlign: 'center' }}>
+        {[...(['H', 'A'] as const).filter((s) => issues[s].length).map((s) => `${teamShort(boot, s)}: ${issues[s][0]}`), ...(first ? [] : ['Elige qué equipo saca primero'])].join(' · ')}
+      </div>}
     </div>
   );
 }

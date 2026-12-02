@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { POSITIONS, SLOTS, validateLineup, type RosterEntryLite } from '@volleyscope/domain';
+import { POSITIONS, SLOTS, validateLineup, type LineupRole, type LineupSystem, type RosterEntryLite } from '@volleyscope/domain';
 import { tx, type Queryable } from '../db.js';
 import { requireEditor } from '../lib/auth.js';
 import { HttpError, notFound } from '../lib/errors.js';
@@ -36,6 +36,8 @@ const lineupBody = z.object({
   seasonId: z.string().uuid(),
   slots: z.object({ 1: slotSchema, 2: slotSchema, 3: slotSchema, 4: slotSchema, 5: slotSchema, 6: slotSchema }),
   liberos: z.array(z.string().uuid()).max(2),
+  roles: z.record(z.string().uuid(), z.enum(['S', 'OPP', 'OH1', 'OH2', 'MB1', 'MB2'])).nullish(),
+  system: z.enum(['5-1', 'custom']).nullish(),
 });
 
 const TEAM_COLS = `t.id, t.name, t.short_name AS "shortName", t.club, t.category, t.is_own_team AS "isOwnTeam",
@@ -55,11 +57,18 @@ async function loadRoster(db: Queryable, teamId: string, seasonId: string) {
 
 async function loadLineup(db: Queryable, teamId: string, seasonId: string) {
   // Sequential on purpose: `db` may be a single transaction client, which must not run queries concurrently.
-  const slots = await db.query('SELECT slot, player_id FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]);
+  const slots = await db.query('SELECT slot, player_id, role, system FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]);
   const libs = await db.query('SELECT player_id FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [teamId, seasonId]);
   const roster = await loadRoster(db, teamId, seasonId);
-  const lineup = { slots: Object.fromEntries(SLOTS.map((s) => [s, null])) as Record<number, string | null>, liberos: [] as string[] };
-  for (const r of slots.rows) lineup.slots[r.slot] = r.player_id;
+  const lineup = {
+    slots: Object.fromEntries(SLOTS.map((s) => [s, null])) as Record<number, string | null>, liberos: [] as string[],
+    roles: null as Record<string, LineupRole> | null, system: null as LineupSystem | null,
+  };
+  for (const r of slots.rows) {
+    lineup.slots[r.slot] = r.player_id;
+    if (r.role) (lineup.roles ??= {})[r.player_id] = r.role;
+    if (r.system) lineup.system = r.system;
+  }
   lineup.liberos = libs.rows.map((r) => r.player_id);
   const isSet = slots.rowCount! > 0;
   // Re-validate on every read: roster edits (e.g. position changes) may have made a saved lineup invalid.
@@ -203,13 +212,16 @@ export default async function teamRoutes(app: FastifyInstance) {
       await assertTeam(c, id, req.user_.orgId);
       await assertSeason(c, b.seasonId, req.user_.orgId);
       const roster = await loadRoster(c, id, b.seasonId);
-      const issues = validateLineup({ slots: b.slots, liberos: b.liberos }, roster.map(toLite));
+      const roles = b.roles && Object.keys(b.roles).length ? b.roles : null;
+      if (roles && Object.keys(roles).some((p) => !SLOTS.some((s) => b.slots[s] === p))) throw new HttpError(422, 'Los roles solo se asignan a titulares');
+      const issues = validateLineup({ slots: b.slots, liberos: b.liberos, roles: roles ?? undefined, system: b.system ?? undefined }, roster.map(toLite));
       const errors = issues.filter((i) => i.level === 'error');
       if (errors.length) throw new HttpError(422, 'La alineación no es válida', errors);
       await c.query('DELETE FROM team_default_lineups WHERE team_id=$1 AND season_id=$2', [id, b.seasonId]);
       await c.query('DELETE FROM team_default_liberos WHERE team_id=$1 AND season_id=$2', [id, b.seasonId]);
       for (const s of SLOTS) {
-        await c.query('INSERT INTO team_default_lineups(team_id, season_id, slot, player_id) VALUES ($1,$2,$3,$4)', [id, b.seasonId, s, b.slots[s]]);
+        await c.query('INSERT INTO team_default_lineups(team_id, season_id, slot, player_id, role, system) VALUES ($1,$2,$3,$4,$5,$6)',
+          [id, b.seasonId, s, b.slots[s], roles?.[b.slots[s]!] ?? null, roles ? (b.system ?? '5-1') : null]);
       }
       for (const pid of b.liberos) {
         await c.query('INSERT INTO team_default_liberos(team_id, season_id, player_id) VALUES ($1,$2,$3)', [id, b.seasonId, pid]);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ServeMapPanel } from '../components/video/ServeMap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { clipBounds, filterActions, type ActionFilters, type AnalysisAction } from '@volleyscope/domain';
@@ -16,7 +17,7 @@ import {
   resolveItems, useClipsAndPlaylists, type Segment,
 } from '../components/video/panels';
 
-type Tab = 'results' | 'clips' | 'playlists' | 'sync' | 'compare';
+type Tab = 'results' | 'serves' | 'clips' | 'playlists' | 'sync' | 'compare';
 interface PlaySettings { gapMs: number; loop: boolean; speed: number; waitUser: boolean }
 
 /** Staff workspace (all season matches). */
@@ -24,7 +25,7 @@ export function AnalysisPage() {
   const { season } = useSeason();
   const [params] = useSearchParams();
   const t = params.get('tab');
-  return <AnalysisWorkspace seasonId={season?.id ?? null} initial={filtersFromParams(params)} initialVideo={params.get('video')} initialTab={t === 'compare' || t === 'clips' || t === 'playlists' || t === 'sync' ? t : 'results'} />;
+  return <AnalysisWorkspace seasonId={season?.id ?? null} initial={filtersFromParams(params)} initialVideo={params.get('video')} initialTab={t === 'serves' || t === 'compare' || t === 'clips' || t === 'playlists' || t === 'sync' ? t : 'results'} />;
 }
 
 /**
@@ -338,7 +339,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
           <div className="panel analysis-tabs">
             <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div className="tabs" role="tablist">
-                {([['results', `Resultados (${results.length})`], ['clips', `Clips (${lib.clips.filter((c) => A.videos.has(c.videoId)).length})`], ...(device ? [] : [['playlists', `Listas (${lib.playlists.length})`]]), ['sync', 'Sincronización'], ['compare', 'Comparar']] as [Tab, string][]).map(([k, l]) => (
+                {([['results', `Resultados (${results.length})`], ['serves', 'Mapa de saques'], ['clips', `Clips (${lib.clips.filter((c) => A.videos.has(c.videoId)).length})`], ...(device ? [] : [['playlists', `Listas (${lib.playlists.length})`]]), ['sync', 'Sincronización'], ['compare', 'Comparar']] as [Tab, string][]).map(([k, l]) => (
                   <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
                 ))}
               </div>
@@ -362,6 +363,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
                   </>
                 )
               )}
+              {tab === 'serves' && <ServeMapPanel results={results} onPlay={playAction} />}
               {tab === 'clips' && <ClipsPanel vapi={A.vapi} clips={lib.clips} videos={A.videos} canEdit={canEdit} playing={current?.clipId ?? null} onPlay={(c) => playClip(c)} onPlayAll={(cs) => cs[0] && playClip(cs[0], cs)} onChanged={refresh} />}
               {tab === 'playlists' && <PlaylistsPanel vapi={A.vapi} playlists={lib.playlists} canEdit={canEdit} ffmpeg={lib.ffmpeg}
                 resolve={(p) => resolveItems(p.items, byId, clipById, toSegment, A.videos)}

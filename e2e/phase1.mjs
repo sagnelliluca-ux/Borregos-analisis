@@ -81,29 +81,35 @@ await page.getByRole('cell', { name: /Number/ }).waitFor();
 step('duplicate jersey rejected, then saved with free number');
 await shot('02-roster');
 
-// Lineup: assign slots 1..6 in order, designate libero, save.
+// Lineup (5-1): setter → setter's start → outsides' diagonal → opposite/outsides/middles → libero, save.
 await page.getByRole('tab', { name: 'Alineación inicial' }).click();
-const order = ['Bianchi', 'Rossi', 'Conti', 'Moretti', 'Ferri', 'Galli'];
-for (let s = 1; s <= 6; s++) {
-  await page.getByRole('button', { name: new RegExp(`^Posición ${s}:`) }).click();
-  await page.locator('.slot-pick button', { hasText: order[s - 1] }).click();
-}
-await page.locator('.slot-pick label', { hasText: 'Neri' }).locator('input').check();
+const LB = page.getByTestId('team-lineup');
+await LB.getByTestId('field-S').click();
+await LB.getByTestId('pick-1').click();          // Bianchi, setter
+await LB.getByTestId('setter-slot-1').click();
+await LB.getByTestId('oh-pair-2-5').click();
+for (const n of [11, 4, 7, 9, 14]) await LB.getByTestId(`pick-${n}`).click(); // OPP, OH1, OH2, MB1, MB2
+await LB.getByTestId('field-libero').click();
+await LB.getByTestId('pick-2').click();          // Neri
+await LB.getByTestId('lb-ok').waitFor();
+if (!(await LB.getByTestId('lb-slot-4').textContent()).includes('Moretti')) throw new Error('opposite must be on the setter diagonal (P4)');
 await page.getByRole('button', { name: 'Guardar alineación' }).click();
 await page.getByRole('button', { name: 'Guardada ✓' }).waitFor();
-step('saved valid default lineup');
+step('saved valid 5-1 default lineup (setter P1, opposite auto P4)');
 await shot('03-lineup');
 
-// Rotate preview and verify setter moved from slot 1 to slot 6.
-await page.getByRole('button', { name: /Rotar/ }).click();
-await page.getByRole('button', { name: /^Posición 6: #1 Bianchi/ }).waitFor();
-step('rotate moves setter 1 → 6');
+// Moving the setter's start moves the whole 5-1: setter P6 → opposite P3.
+await LB.getByTestId('setter-slot-6').click();
+await LB.getByTestId('oh-pair-1-4').click();
+if (!(await LB.getByTestId('lb-slot-3').textContent()).includes('Moretti')) throw new Error('setter P6 → opposite P3');
+step('setter start P6 → opposite follows to P3');
 
-// Reload: lineup persisted server-side.
+// Reload: lineup (with roles) persisted server-side.
 await page.reload();
 await page.getByRole('tab', { name: 'Alineación inicial' }).click();
-await page.getByRole('button', { name: /^Posición 1: #1 Bianchi/ }).waitFor();
-step('lineup persisted across reload');
+await page.getByTestId('team-lineup').getByTestId('lb-slot-1').filter({ hasText: 'Bianchi' }).waitFor();
+if ((await page.getByTestId('team-lineup').getByTestId('lb-slot-4').getAttribute('data-role')) !== 'OPP') throw new Error('roles not persisted');
+step('lineup and roles persisted across reload');
 
 await page.getByRole('navigation').getByRole('link', { name: 'Jugadores' }).click();
 await page.getByLabel('Buscar jugadores').fill('rossi');

@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/i18n';
 import { useLiveMatch, type Bootstrap, type RosterPlayer } from '../lib/live/useLiveMatch';
 import type { LiveSync, SyncSnapshot } from '../lib/live/sync';
+import { CurrentServerCard, RotationPanel } from '../components/RotationPanel';
 import { SetStartPanel, SyncBadge, describeAction, eff, ownSide, pct, playerIndex, teamColor, teamName, teamOf, teamShort } from '../components/live';
 import { ComparisonMeters, LeadChart, type MeterMetric } from '../components/charts';
 import { BrandLogo, ErrorAlert, Icon, Segmented } from '../components/ui';
@@ -68,6 +69,15 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
           {canWrite && <LiveRecorder matchId={boot.match.id} />}
           {canWrite && state.phase !== 'in_set' && state.phase !== 'finished' && (
             <div className="panel"><div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} /></div></div>
+          )}
+          {state.phase === 'in_set' && (
+            <div className="panel" data-testid="rotation-panel">
+              <div className="panel-head"><h2>Rotación y saque</h2></div>
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <CurrentServerCard boot={boot} state={state} />
+                {(['H', 'A'] as const).map((s) => <RotationPanel key={s} boot={boot} state={state} side={s} canWrite={canWrite} onRecord={(p) => void sync.record(p)} />)}
+              </div>
+            </div>
           )}
           {canWrite && state.phase === 'in_set' && <SubstitutionPanel boot={boot} state={state} sync={sync} />}
           {(state.warnings.length > 0 || state.rejected.length > 0) && <IssuesPanel state={state} />}
@@ -333,8 +343,10 @@ function SubstitutionPanel({ boot, state, sync }: { boot: Bootstrap; state: Matc
   const set = state.sets[state.sets.length - 1]!;
   const lineup = set.lineups[side];
   const roster = teamOf(boot, side).roster;
-  if (!boot.home.defaultLineup && !boot.away.defaultLineup) return null;
-  const onCourt = lineup ? SLOTS.map((s) => lineup.slots[s]).filter((x): x is string => !!x) : [];
+  if (!set.lineups.H && !set.lineups.A) return null;
+  // Official substitutions only: the libero is replaced with the libero control, never substituted.
+  const onCourt = lineup ? SLOTS.map((s) => lineup.slots[s]).filter((x): x is string => !!x && x !== lineup.libero?.replacedId) : [];
+  const liberos = new Set(lineup?.liberos ?? []);
   const name = (id: string) => { const p = roster.find((r) => r.playerId === id); return p ? `#${p.jerseyNumber} ${p.lastName}` : id; };
   return (
     <div className="panel">
@@ -347,7 +359,7 @@ function SubstitutionPanel({ boot, state, sync }: { boot: Bootstrap; state: Matc
               <option value="">Sale…</option>{onCourt.map((id) => <option key={id} value={id}>{name(id)}</option>)}
             </select>
             <select className="input" value={inn} onChange={(e) => setIn(e.target.value)} aria-label="Entra">
-              <option value="">Entra…</option>{roster.filter((r) => !onCourt.includes(r.playerId)).map((r) => <option key={r.playerId} value={r.playerId}>{name(r.playerId)}</option>)}
+              <option value="">Entra…</option>{roster.filter((r) => !onCourt.includes(r.playerId) && !liberos.has(r.playerId) && r.playerId !== lineup.libero?.replacedId).map((r) => <option key={r.playerId} value={r.playerId}>{name(r.playerId)}</option>)}
             </select>
             <button className="btn btn-tinted" disabled={!out || !inn} onClick={async () => { await sync.record({ type: 'substitution', side, outId: out, inId: inn }); setOut(''); setIn(''); }}>Registrar cambio</button>
           </>

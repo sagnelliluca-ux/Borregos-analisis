@@ -280,13 +280,16 @@ async fn bootstrap(State(s): State<St>, headers: HeaderMap, Path(mid): Path<Stri
         let roster = db::all(&c, "SELECT r.player_id, r.jersey_number, r.position, p.first_name, p.last_name FROM team_roster r JOIN players p ON p.id = r.player_id
             WHERE r.team_id = ?1 AND r.season_id = ?2 AND r.is_active = 1 ORDER BY r.jersey_number", (team, &season),
             &[("playerId", S), ("jerseyNumber", I), ("position", S), ("firstName", S), ("lastName", S)])?;
-        let mut st = c.prepare_cached("SELECT slot, player_id FROM team_default_lineups WHERE team_id = ?1 AND season_id = ?2")?;
-        let slots: Vec<(i64, String)> = st.query_map((team, &season), |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        let mut st = c.prepare_cached("SELECT slot, player_id, role, system FROM team_default_lineups WHERE team_id = ?1 AND season_id = ?2")?;
+        let rows: Vec<(i64, String, Option<String>, Option<String>)> = st.query_map((team, &season), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
+        let roles: Map<String, Value> = rows.iter().filter_map(|(_, p, r, _)| r.as_ref().map(|r| (p.clone(), json!(r)))).collect();
+        let system = rows.iter().find_map(|(_, _, _, s)| s.clone());
+        let slots: Vec<(i64, String)> = rows.into_iter().map(|(s, p, _, _)| (s, p)).collect();
         let mut st = c.prepare_cached("SELECT player_id FROM team_default_liberos WHERE team_id = ?1 AND season_id = ?2")?;
         let libs: Vec<String> = st.query_map((team, &season), |r| r.get(0))?.collect::<Result<_, _>>()?;
         let default_lineup = if slots.len() == 6 {
             let map: Map<String, Value> = slots.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect();
-            json!({ "slots": map, "liberos": libs })
+            json!({ "slots": map, "liberos": libs, "roles": if roles.is_empty() { Value::Null } else { Value::Object(roles) }, "system": system })
         } else { Value::Null };
         Ok(json!({ "roster": roster, "defaultLineup": default_lineup }))
     };
@@ -318,7 +321,7 @@ fn short(v: &Value, max: usize) -> Option<String> { v.as_str().filter(|s| s.char
 
 fn extras(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
-    let allowed = ["startZone", "endZone", "type", "blockers", "note"];
+    let allowed = ["startZone", "endZone", "type", "blockers", "note", "serve"];
     if o.keys().any(|k| !allowed.contains(&k.as_str())) { return None; } // strict
     let mut out = Map::new();
     for (k, val) in o {
@@ -328,6 +331,7 @@ fn extras(v: &Value) -> Option<Value> {
             ("blockers", x) => x.as_i64().map_or(false, |n| (0..=3).contains(&n)) && x.is_i64(),
             ("type", x) => short(x, 32).is_some(),
             ("note", x) => short(x, 200).is_some(),
+            ("serve", x) => serve_path(x).is_some(),
             _ => false,
         };
         if !ok { return None; }
@@ -335,6 +339,16 @@ fn extras(v: &Value) -> Option<Value> {
     }
     Some(Value::Object(out))
 }
+
+/** Serve arrow, normalized to the full court: exactly x1,y1,x2,y2 in [0,1]. */
+fn serve_path(v: &Value) -> Option<()> {
+    let o = v.as_object()?;
+    if o.len() != 4 { return None; }
+    for k in ["x1", "y1", "x2", "y2"] { let n = o.get(k)?.as_f64()?; if !(0.0..=1.0).contains(&n) { return None; } }
+    Some(())
+}
+
+const ROLES: [&str; 6] = ["S", "OPP", "OH1", "OH2", "MB1", "MB2"];
 
 fn lineup(v: &Value) -> Option<Value> {
     if v.is_null() { return Some(Value::Null); }
@@ -354,6 +368,19 @@ fn lineup(v: &Value) -> Option<Value> {
     };
     let mut out = json!({ "slots": slots, "liberos": liberos });
     match o.get("setterId") { None => {}, Some(Value::Null) => out["setterId"] = Value::Null, Some(x) => out["setterId"] = json!(pid(x)?) }
+    match o.get("roles") {
+        None => {}, Some(Value::Null) => out["roles"] = Value::Null,
+        Some(Value::Object(r)) if r.len() <= 6 => {
+            let mut m = Map::new();
+            for (k, x) in r { pid(&json!(k))?; let role = x.as_str().filter(|x| ROLES.contains(x))?; m.insert(k.clone(), json!(role)); }
+            out["roles"] = Value::Object(m);
+        }
+        _ => return None,
+    }
+    match o.get("system") {
+        None => {}, Some(Value::Null) => out["system"] = Value::Null,
+        Some(x) => out["system"] = json!(x.as_str().filter(|x| *x == "5-1" || *x == "custom")?),
+    }
     Some(out)
 }
 
@@ -376,6 +403,8 @@ fn payload(p: &Value) -> Option<Value> {
             o
         }
         "substitution" => json!({ "type": t, "side": side(p.get("side")?)?, "outId": pid(p.get("outId")?)?, "inId": pid(p.get("inId")?)? }),
+        "libero" => json!({ "type": t, "side": side(p.get("side")?)?, "direction": p.get("direction")?.as_str().filter(|d| *d == "in" || *d == "out")?,
+            "liberoId": pid(p.get("liberoId")?)?, "playerId": pid(p.get("playerId")?)? }),
         "void" => json!({ "type": t, "targetId": p.get("targetId")?.as_str().filter(|x| is_uuid(x))? }),
         "amend" => {
             let ch = p.get("changes")?.as_object()?;

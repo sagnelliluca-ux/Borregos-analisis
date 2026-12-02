@@ -79,6 +79,7 @@ watch(phone, 'iphone');
 await phone.goto(`${BASE}/join`);
 for (const d of code) await phone.locator('.keypad').getByRole('button', { name: d, exact: true }).click();
 await phone.getByText('¿Quién saca primero?').waitFor();
+await phone.getByTestId('lineup-tab-H').getByText('Lista ✓').waitFor(); // saved default → 5-1 inferred from the roster positions
 step('iPhone joined with the 6-digit code (no account)');
 await shot(phone, 'live-01-phone-setstart');
 
@@ -94,10 +95,11 @@ await desk.getByTestId('device-row').filter({ hasText: 'iPhone' }).getByText('en
 step('desktop sees both devices online');
 
 // Phone starts set 1 (LAK serves) using saved lineups.
-await phone.getByRole('button', { name: /Lakeside Lions saca/ }).click();
-await phone.getByText(/1 · Jugador · LAK · Rot P1/).waitFor({ timeout: 5000 }).catch(async (e) => { await phone.screenshot({ path: process.argv[3] + '/dbg-phone.png' }); console.log('BODY', (await phone.locator('body').innerText()).slice(0, 600)); throw e; });
-await ipad.getByText(/1 · Jugador/).waitFor();
-step('set started from phone; iPad follows');
+await phone.getByTestId('first-serve-H').click();
+await phone.getByTestId('set-confirm').click();
+await phone.getByTestId('current-server').filter({ hasText: 'Vega' }).waitFor(); // P1 of the serving team, from the rules engine
+await ipad.getByTestId('current-server').filter({ hasText: 'Vega' }).waitFor();
+step('set started from phone with the confirmed 5-1 lineup; iPad follows; both show the server (#1 Vega, P1)');
 
 const pts = async (side) => Number(await desk.getByTestId(`points-${side}`).innerText());
 const until = async (fn, label, ms = 5000) => {
@@ -111,16 +113,14 @@ for (const d of [phone, ipad]) {
   await d.getByRole('switch', { name: 'Cambio automático de equipo' }).uncheck();
   await d.getByRole('button', { name: 'Listo' }).click();
 }
-// Phone, portrait: one step per screen. #1 Vega → SAQUE → Ace → REGISTRAR.
+// Phone, portrait: one step per screen. #1 Vega → SAQUE → Ace (saved on the tap).
 await shot(phone, 'live-02-phone-players');
 await phone.getByRole('button', { name: /^1 Carlos Vega/ }).click();
 await shot(phone, 'live-03-phone-skills');
 await phone.getByRole('button', { name: 'SAQUE' }).click();
 await shot(phone, 'live-04-phone-results');
-await phone.getByRole('button', { name: /^Ace/ }).click();
-await shot(phone, 'live-05-phone-confirm');
 const t0 = Date.now();
-await phone.getByTestId('register').click();
+await phone.getByRole('button', { name: /^Ace/ }).click(); // saved on the tap
 await until(async () => (await pts('H')) === 1, 'desktop score H=1');
 step(`phone recorded an ace → desktop score 1-0 in ${Date.now() - t0} ms`);
 await phone.getByText('1 · Jugador').waitFor(); // back to player selection immediately
@@ -132,7 +132,6 @@ await shot(ipad, 'live-06-ipad');
 await ipad.getByRole('button', { name: /^EQUIPO/ }).click();
 await ipad.getByRole('button', { name: 'ATAQUE' }).click();
 await ipad.getByRole('button', { name: /^Punto directo/ }).click();
-await ipad.getByTestId('register').click();
 await until(async () => (await pts('A')) === 1, 'desktop score A=1');
 await phone.getByTestId('score-away').getByText('1').waitFor();
 step('iPad recorded opponent kill → desktop and phone show 1-1');
@@ -141,11 +140,9 @@ step('iPad recorded opponent kill → desktop and phone show 1-1');
 await ipad.getByRole('button', { name: /^EQUIPO/ }).click();
 await ipad.getByRole('button', { name: 'SAQUE' }).click();
 await ipad.getByRole('button', { name: /^Ace/ }).click();
-await ipad.getByTestId('register').click();
 await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'RECEPCIÓN' }).click();
 await phone.getByRole('button', { name: /^Error/ }).click();
-await phone.getByTestId('register').click();
 await until(async () => (await desk.locator('.feed-action', { hasText: 'Ruiz' }).count()) === 1, 'reception error in feed');
 if ((await pts('A')) !== 2 || (await pts('H')) !== 1) throw new Error(`mirror double-counted: ${await pts('H')}-${await pts('A')}`);
 await desk.locator('.feed-action', { hasText: 'Ruiz' }).getByText('espejo').waitFor();
@@ -156,7 +153,6 @@ await phoneCtx.setOffline(true);
 await phone.getByRole('button', { name: /^9 Miguel Soto/ }).click();
 await phone.getByRole('button', { name: 'ATAQUE' }).click();
 await phone.getByRole('button', { name: /^Punto directo/ }).click();
-await phone.getByTestId('register').click();
 await phone.locator('[data-status="offline"]').getByText(/Sin conexión · 1 pendiente/).waitFor();
 await phone.getByTestId('score-home').getByText('2').waitFor(); // local score updates immediately
 if ((await pts('H')) !== 1) throw new Error('desktop should not have the offline action yet');
@@ -167,11 +163,14 @@ await until(async () => (await pts('H')) === 2, 'offline action synced', 20000);
 await phone.locator('[data-status="connected"]').waitFor({ timeout: 20000 });
 step('reconnected: pending action delivered, desktop 2-2, phone "Conectado"');
 
-// Undo from the toast on the phone.
+// LAK won the serve back with Soto's kill → rotated once: the former P2 (#5 Ruiz) is now the server.
+await phone.getByTestId('current-server').filter({ hasText: 'Ruiz' }).waitFor();
 await phone.getByRole('button', { name: /^12 Juan Lara/ }).click();
+if (await phone.getByRole('button', { name: 'SAQUE' }).isEnabled()) throw new Error('only the P1 player may serve');
+await phone.getByRole('button', { name: '‹ Atrás' }).click();
+await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'SAQUE' }).click();
 await phone.getByRole('button', { name: /^Error de saque/ }).click();
-await phone.getByTestId('register').click();
 await until(async () => (await pts('A')) === 3, 'serve error counted');
 await phone.locator('.scout-toast').getByRole('button', { name: 'Deshacer' }).click();
 await until(async () => (await pts('A')) === 2, 'undo applied on desktop');
@@ -179,13 +178,11 @@ step('undo on phone removed the serve error everywhere (back to 2-2)');
 
 // Simultaneous identical actions from two devices → flagged as a possible duplicate, not silently dropped.
 await ipad.getByRole('group', { name: 'Equipo que registras' }).getByRole('button', { name: 'LAK' }).click();
-await ipad.getByRole('button', { name: /^1 Carlos Vega/ }).click();
+await ipad.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await ipad.getByRole('button', { name: 'SAQUE' }).click();
-await ipad.getByRole('button', { name: /^Saque positivo/ }).click();
-await phone.getByRole('button', { name: /^1 Carlos Vega/ }).click();
+await phone.getByRole('button', { name: /^5 Diego Ruiz/ }).click();
 await phone.getByRole('button', { name: 'SAQUE' }).click();
-await phone.getByRole('button', { name: /^Saque positivo/ }).click();
-await Promise.all([ipad.getByTestId('register').click(), phone.getByTestId('register').click()]);
+await Promise.all([ipad.getByRole('button', { name: /^Saque positivo/ }).click(), phone.getByRole('button', { name: /^Saque positivo/ }).click()]);
 await desk.getByText(/Posible duplicado/).waitFor();
 step('same action sent simultaneously from iPhone and iPad → both stored, flagged as possible duplicate');
 
@@ -200,8 +197,8 @@ step('desktop voided the duplicate; warning cleared');
 const statsH = desk.getByTestId('stats-H');
 await statsH.getByRole('row', { name: /1 Vega/ }).waitFor();
 const vegaCells = await statsH.getByRole('row', { name: /1 Vega/ }).locator('td').allInnerTexts();
-if (vegaCells[1] !== '1' || vegaCells[2] !== '2' || vegaCells[3] !== '1') throw new Error('unexpected Vega stats ' + vegaCells.join('|'));
-step('desktop stats: Vega 1 pt, 2 serves, 1 ace');
+if (vegaCells[1] !== '1' || vegaCells[2] !== '1' || vegaCells[3] !== '1') throw new Error('unexpected Vega stats ' + vegaCells.join('|'));
+step('desktop stats: Vega 1 pt, 1 serve, 1 ace');
 await shot(desk, 'live-08-desktop');
 
 // Phone in landscape uses the side-by-side layout.

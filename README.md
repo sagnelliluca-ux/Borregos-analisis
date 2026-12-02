@@ -61,7 +61,7 @@ pnpm --filter @volleyscope/api start
 
 La API sirve también la web en el puerto 4000 y escucha en toda la red local. Abre
 `http://localhost:4000` en el ordenador; los móviles/iPad de la misma Wi-Fi usan el QR que aparece
-en la pantalla en vivo. Ver [`docs/LIVE-SCOUTING.md`](docs/LIVE-SCOUTING.md). Opcional: `PUBLIC_URL` para
+en la pantalla en vivo. Ver [`docs/LIVE-SCOUTING.md`](docs/LIVE-SCOUTING.md) y el motor de rotación en [`docs/ROTATION.md`](docs/ROTATION.md). Opcional: `PUBLIC_URL` para
 fijar la dirección que se codifica en el QR.
 
 ## Tests

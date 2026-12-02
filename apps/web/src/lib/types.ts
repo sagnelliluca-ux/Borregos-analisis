@@ -1,4 +1,4 @@
-import type { Position, UserRole } from '@volleyscope/domain';
+import type { LineupRole, LineupSystem, Position, UserRole } from '@volleyscope/domain';
 
 export interface User { id: string; email: string; displayName: string; role: UserRole; organizationName?: string; orgId?: string; lastLoginAt?: string | null }
 export interface Season { id: string; name: string; startsOn: string; endsOn: string }
@@ -16,7 +16,7 @@ export interface RosterEntry {
   isCaptain: boolean; isActive: boolean; firstName: string; lastName: string; heightCm: number | null; dominantHand: 'R' | 'L' | null;
 }
 export interface LineupIssue { level: 'error' | 'warning'; code: string; message: string }
-export interface TeamLineup { slots: Record<string, string | null>; liberos: string[]; isSet: boolean; issues: LineupIssue[] }
+export interface TeamLineup { slots: Record<string, string | null>; liberos: string[]; roles?: Record<string, LineupRole> | null; system?: LineupSystem | null; isSet: boolean; issues: LineupIssue[] }
 export interface Membership {
   id: string; teamId: string; teamName: string; teamShort: string; teamColor: string; seasonId: string; seasonName: string;
   jerseyNumber: number; position: Position; isCaptain: boolean; isActive: boolean;

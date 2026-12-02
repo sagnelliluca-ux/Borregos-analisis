@@ -1,8 +1,7 @@
 import type { Position } from './positions.js';
 
-/** Court slots in standard volleyball numbering: 1 = right-back (server), counter-clockwise to 6 = middle-back. */
-export const SLOTS = [1, 2, 3, 4, 5, 6] as const;
-export type Slot = (typeof SLOTS)[number];
+import { SLOTS, diagonalOf, rotateClockwise, validateRotational, type LineupRole, type LineupSystem, type Slot } from './rotation.js';
+export { SLOTS, isFrontRow, type Slot } from './rotation.js';
 
 /** Mapping slot -> player id. */
 export type Lineup = Record<Slot, string>;
@@ -17,6 +16,9 @@ export interface RosterEntryLite {
 export interface LineupInput {
   slots: Partial<Record<Slot, string | null>>;
   liberos: string[];
+  /** Role of each starter in this lineup (5-1 by default). When present, the 5-1 diagonals are enforced. */
+  roles?: Record<string, LineupRole> | null;
+  system?: LineupSystem | null;
 }
 
 export interface LineupIssue {
@@ -25,27 +27,14 @@ export interface LineupIssue {
   message: string;
 }
 
-/** Slot directly opposite (across the court) a given slot. */
-export function oppositeSlot(slot: Slot): Slot {
-  return (((slot + 2) % 6) + 1) as Slot;
-}
+/** Aliases kept for existing callers; the rules live in rotation.ts. */
+export const oppositeSlot = diagonalOf;
+export const rotate = rotateClockwise;
 
-/**
- * Rotate one position clockwise after a side-out:
- * player in 2 moves to 1, 1 -> 6, 6 -> 5, 5 -> 4, 4 -> 3, 3 -> 2.
- */
-export function rotate(l: Lineup): Lineup {
-  return { 1: l[2], 2: l[3], 3: l[4], 4: l[5], 5: l[6], 6: l[1] };
-}
-
-/** Rotation number by convention = slot currently occupied by the setter (P1..P6). */
+/** Rotation number by convention = rotational position currently held by the setter (P1..P6). */
 export function setterRotation(l: Lineup, setterId: string): Slot | null {
   for (const s of SLOTS) if (l[s] === setterId) return s;
   return null;
-}
-
-export function isFrontRow(slot: Slot): boolean {
-  return slot === 2 || slot === 3 || slot === 4;
 }
 
 /**
@@ -90,7 +79,13 @@ export function validateLineup(input: LineupInput, roster: RosterEntryLite[]): L
     libSet.add(id);
   }
 
-  // Tactical sanity checks (warnings only).
+  // Roles given: the 5-1 diagonals are rules, not suggestions.
+  if (!issues.some((i) => i.level === 'error') && input.roles) {
+    const rot = validateRotational({ slots: input.slots as Lineup, roles: input.roles, system: input.system ?? '5-1' });
+    for (const r of rot) issues.push({ level: 'error', code: r.code, message: r.message });
+    return issues;
+  }
+  // No roles recorded: sanity checks from the roster positions (warnings only).
   if (!issues.some((i) => i.level === 'error')) {
     const filled = input.slots as Lineup;
     const setters = SLOTS.filter((s) => byId.get(filled[s])?.position === 'setter');

@@ -8,7 +8,7 @@
  * Everything here is pure: changing a delay or a sync point recomputes results without touching events.
  */
 import { findEvaluation, type CodingDictionary, type StatTag, type Tone, type Outcome } from './dictionary.js';
-import { replay, type MatchOp, type MatchRules, type Side } from './match.js';
+import { replay, type MatchOp, type MatchRules, type ServePath, type Side } from './match.js';
 
 // ───────────── Timing configuration ─────────────
 export interface VideoTiming {
@@ -142,6 +142,10 @@ export interface AnalysisAction {
   outcome: Outcome;
   tags: StatTag[];
   rotation: number;
+  /** Rotational position of the player when the action happened (the libero: its replaced player's). */
+  slot: number | null;
+  /** Serve direction drawn by the scout (normalized serve frame, see serve.ts). */
+  servePath: ServePath | null;
   startZone: number | null;
   endZone: number | null;
   type: string | null;
@@ -194,7 +198,7 @@ export function buildActionIndex(data: MatchData[], timing: VideoTiming = DEFAUL
         playerId: a.playerId, jerseyNumber: p?.jerseyNumber ?? null, playerName: p ? `${p.firstName} ${p.lastName}` : null,
         skill: a.skill, skillLabel: skillDef?.label ?? a.skill, evaluation: a.evaluation, evaluationLabel: ev?.label ?? a.evaluation,
         tone: ev?.tone ?? 'neutral', category: TONE_CATEGORY[ev?.tone ?? 'neutral'], outcome: a.outcome, tags: ev?.tags ?? [],
-        rotation: a.rotation, startZone: a.extras.startZone ?? null, endZone: a.extras.endZone ?? null, type: a.extras.type ?? null,
+        rotation: a.rotation, slot: a.slot, servePath: a.extras.serve ?? null, startZone: a.extras.startZone ?? null, endZone: a.extras.endZone ?? null, type: a.extras.type ?? null,
         serving: a.servingSide === a.side, phase: a.servingSide === a.side ? 'breakpoint' : 'sideout', attackPhase,
         rallyWinner: rally.winner, rallyWon: rally.winner ? rally.winner === a.side : null,
         scoreBefore: a.scoreBefore, mirror: a.mirror,

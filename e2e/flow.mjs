@@ -42,7 +42,8 @@ const team = async () => (await page.getByRole('group', { name: 'Equipo que regi
 const score = async () => `${await page.getByTestId('score-home').innerText()}-${await page.getByTestId('score-away').innerText()}`;
 const enabled = async (name) => page.getByRole('button', { name, exact: true }).isEnabled();
 const expectBanner = async (re) => { await banner.filter({ hasText: re }).waitFor({ timeout: 5000 }); };
-const register = async () => { await page.getByTestId('register').click(); };
+// No "register" button: tapping the evaluation saves the action at once.
+const register = async () => {};
 
 // 1. Serve by MTY only.
 await expectBanner(/Ahora: Saque de MTY/);
@@ -57,12 +58,8 @@ step('starts on the serving team (MTY) with only SAQUE available; ace registered
 await expectBanner(/Ahora: Recepción de PRUE · Error/);
 if ((await team()) !== 'PRUE') fail('should switch to PRUE');
 await shot('flow-01-ace-reception');
-await page.getByRole('button', { name: /^4 Pedro Luna/ }).click();
-const regBtn = page.getByTestId('register');
-await regBtn.waitFor();
-const disabledResults = await page.locator('.result-btn:disabled').count();
-if (disabledResults !== 3) fail('only "Error" should be enabled, disabled=' + disabledResults);
-await register();
+if (await page.getByTestId('register').count()) fail('the REGISTER button must be gone');
+await page.getByRole('button', { name: /^4 Pedro Luna/ }).click(); // single possible evaluation: saved on the player tap
 await expectBanner(/Ahora: Saque de MTY/);
 if ((await score()) !== '1-0') fail('the ace must count once: ' + (await score()));
 if ((await team()) !== 'MTY') fail('back to MTY serving');

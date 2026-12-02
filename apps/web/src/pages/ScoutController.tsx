@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  SLOTS, expectedNext, findEvaluation, findSkill, other, rotationOf,
-  type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type Side, type SkillDef,
+  SLOTS, courtOf, currentServer, expectedNext, findEvaluation, findSkill, other, rotationOf, serveLanding,
+  type ActionExtras, type EvaluationDef, type ExtraKey, type OpPayload, type ServePath, type Side, type SkillDef,
 } from '@volleyscope/domain';
+import { CurrentServerCard, RotationPanel } from '../components/RotationPanel';
+import { ServeDraw } from '../components/ServeCourt';
 import { deviceToken, clearDeviceToken, defaultDeviceLabel } from '../lib/live/device';
 import { useLiveMatch, type Bootstrap } from '../lib/live/useLiveMatch';
 import { SetStartPanel, SyncBadge, describeAction, playerIndex, teamColor, teamOf, teamShort, useWide } from '../components/live';
@@ -11,11 +13,12 @@ import type { RosterPlayer } from '../lib/live/useLiveMatch';
 import { POSITION_ABBR_ES } from '../lib/i18n';
 import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
 
-type Step = 'player' | 'skill' | 'result' | 'extras' | 'confirm';
+/** player → skill → evaluation. The evaluation tap saves the action (details and serve arrow are set before it). */
+type Step = 'player' | 'skill' | 'result';
 interface Draft { playerId?: string | null; skill?: string; evaluation?: string; extras: ActionExtras }
-interface Settings { confirm: boolean; auto: boolean; ask: Record<ExtraKey, boolean> }
+interface Settings { auto: boolean; drawServe: boolean; ask: Record<ExtraKey, boolean> }
 
-const DEFAULT_SETTINGS: Settings = { confirm: true, auto: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
+const DEFAULT_SETTINGS: Settings = { auto: true, drawServe: true, ask: { startZone: false, endZone: false, type: false, blockers: false } };
 const EXTRA_LABEL: Record<ExtraKey, string> = { startZone: 'Zona de origen', endZone: 'Zona de destino', type: 'Tipo', blockers: 'Bloqueadores' };
 
 function load<T>(key: string, fallback: T): T {
@@ -68,8 +71,8 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   const setSide = (s: Side) => { setSideRaw(s); save(`vs.side.${matchId}`, { v: s }); reset(); };
   const [settings, setSettingsRaw] = useState<Settings>(() => load('vs.scoutSettings', DEFAULT_SETTINGS));
   const setSettings = (s: Settings) => { setSettingsRaw(s); save('vs.scoutSettings', s); };
-  const [draft, setDraft] = useState<Draft>({ extras: {} });
-  const [step, setStep] = useState<Step>('player');
+  const [draftState, setDraft] = useState<Draft>({ extras: {} });
+  const [stepState, setStep] = useState<Step>('player');
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState<{ text: string; opId: string; warn?: boolean } | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -89,7 +92,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   const restricted = !!exp && exp.side === side;
   const allowedSkill = (k: string) => !restricted || exp!.skills.includes(k);
   const allowedEval = (k: string, e: string) => !restricted || !exp!.evaluations?.[k] || exp!.evaluations[k]!.includes(e);
-  const idle = step === 'player' && draft.playerId === undefined;
+  const idle = stepState === 'player' && draftState.playerId === undefined;
   useEffect(() => {
     if (!exp || !idle || override === expKey || exp.side === side) return;
     setSideRaw(exp.side);
@@ -97,8 +100,19 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expKey, idle]);
   const manualSide = (s: Side) => { setOverride(expKey); setSide(s); };
-  const skill = draft.skill ? findSkill(boot.dictionary, draft.skill) : undefined;
   const askExtras = (s?: SkillDef) => (s?.extras ?? []).filter((k) => settings.ask[k] && (k !== 'type' || s?.types?.length));
+
+  // ───── Server: always the player in P1 of the serving team (rules engine). Not selectable by hand. ─────
+  const cs = currentServer(state);
+  const serverOfSide = (s: Side) => (cs && cs.side === s && set?.lineups[s] ? cs.playerId : null);
+  const serverId = serverOfSide(side);
+  const serveExpected = restricted && exp!.skills.length === 1 && exp!.skills[0] === 'serve';
+  // Serve expected and the server known: the screen IS "server + serve" (derived, so it never races a save).
+  const autoServe = idle && serveExpected && !!serverId;
+  const draft: Draft = autoServe ? { ...draftState, playerId: serverId, skill: 'serve' } : draftState;
+  const step: Step = autoServe ? 'result' : stepState;
+  const skill = draft.skill ? findSkill(boot.dictionary, draft.skill) : undefined;
+  const skillBlocked = (k: string) => k === 'serve' && !!serverOfSide(side) && draft.playerId !== serverOfSide(side);
 
   function reset() { setDraft({ extras: {} }); setStep('player'); }
 
@@ -119,14 +133,14 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     if (d.playerId === undefined || !d.skill || !d.evaluation) return;
     const extras = Object.fromEntries(Object.entries(d.extras).filter(([, v]) => v != null && v !== '')) as ActionExtras;
     const desc = describeAction(boot, players, { playerId: d.playerId, skill: d.skill, evaluation: d.evaluation });
+    reset(); // ready for the next action at once; the op is already queued locally
     await record({ type: 'action', side, playerId: d.playerId, skill: d.skill, evaluation: d.evaluation, ...(Object.keys(extras).length ? { extras } : {}) },
       `${desc.who} · ${desc.skill} · ${desc.result}`);
-    reset();
   }
 
   function pickPlayer(id: string | null) {
     // Only one possible action (e.g. the reception after a serve): skip straight to its result.
-    if (restricted && exp!.skills.length === 1) {
+    if (restricted && exp!.skills.length === 1 && !(exp!.skills[0] === 'serve' && serverId && id !== serverId)) {
       const s = findSkill(boot.dictionary, exp!.skills[0]!);
       if (s) {
         const evals = s.evaluations.filter((e) => allowedEval(s.key, e.code));
@@ -136,21 +150,23 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     }
     setDraft({ playerId: id, extras: {} }); setStep('skill');
   }
-  function choose(base: Draft, s: SkillDef | undefined, e: EvaluationDef) {
-    const next = { ...base, evaluation: e.code };
-    setDraft(next);
-    if (askExtras(s).length) setStep('extras');
-    else if (settings.confirm) setStep('confirm');
-    else void register(next);
+  /** Tapping the evaluation saves the action at once (no extra confirmation step). */
+  function choose(base: Draft, _s: SkillDef | undefined, e: EvaluationDef) {
+    const extras = { ...base.extras };
+    // The drawn serve gives the landing zone unless the scout set one explicitly.
+    if (base.skill === 'serve' && extras.serve && extras.endZone == null) {
+      const l = serveLanding(extras.serve);
+      if (l.kind === 'in') extras.endZone = l.zone;
+    }
+    void register({ ...base, extras, evaluation: e.code });
   }
   function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
   function pickResult(e: EvaluationDef) { choose(draft, skill, e); }
   function back() {
-    if (step === 'confirm') setStep(askExtras(skill).length ? 'extras' : 'result');
-    else if (step === 'extras') setStep('result');
-    else if (step === 'result') setStep('skill');
+    if (step === 'result') setStep(draft.skill === 'serve' && serveExpected && serverId ? 'result' : 'skill');
     else if (step === 'skill') setStep('player');
   }
+  const setServe = (p: ServePath | null) => setDraft((d) => ({ ...d, extras: { ...d.extras, serve: p } }));
 
   /** Undo the most recent op from THIS device that is still in effect. */
   async function undoLast() {
@@ -210,7 +226,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
   } else if (state.phase === 'finished') {
     body = <div className="scout-center"><h1>Partido terminado</h1><p className="live-sets">{boot.match.homeShort} {state.setsWon.H} – {state.setsWon.A} {boot.match.awayShort}</p></div>;
   } else if (state.phase !== 'in_set') {
-    body = <div className="scout-center"><SetStartPanel boot={boot} state={state} canWrite big onStart={(p) => record(p, `Set ${state.sets.length + 1} iniciado`)} /></div>;
+    body = <div className="scout-setup"><SetStartPanel boot={boot} state={state} canWrite big onStart={(p) => record(p, `Set ${state.sets.length + 1} iniciado`)} /></div>;
   } else {
     body = (
       <>
@@ -228,9 +244,13 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
             {!restricted && <button className="chip" onClick={() => { setOverride(null); setSide(exp.side); }}>Volver a {teamShort(boot, exp.side)}</button>}
           </div>
         )}
+        <div className="scout-status">
+          <CurrentServerCard boot={boot} state={state} compact={!wide} />
+          <RotationPanel boot={boot} state={state} side={side} canWrite={canWrite} compact={!wide} onRecord={(p, t) => void record(p, t)} />
+        </div>
         {!wide && (
           <div className="scout-crumbs">
-            {step !== 'player' && <button className="back" onClick={back}>‹ Atrás</button>}
+            {step !== 'player' && !(step === 'result' && serveExpected && serverId) && <button className="back" onClick={back}>‹ Atrás</button>}
             <Crumbs boot={boot} draft={draft} players={players} side={side} />
           </div>
         )}
@@ -238,7 +258,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
           {(wide || step === 'player') && (
             <section aria-label="Jugador">
               <div className="scout-col-title">1 · Jugador · {teamShort(boot, side)}{set ? ` · Rot P${rotationOf(set, side)}` : ''}</div>
-              <PlayerGrid boot={boot} side={side} state={state} selected={draft.playerId} onPick={pickPlayer} />
+              <PlayerGrid boot={boot} side={side} state={state} selected={draft.playerId} serverId={serveExpected ? serverId : null} onPick={pickPlayer} />
             </section>
           )}
           {(wide || step === 'skill') && (
@@ -246,18 +266,27 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
               <div className="scout-col-title">2 · Acción</div>
               <div className={`big-grid ${wide ? '' : 'two'}`} style={wide ? { gridTemplateColumns: '1fr 1fr' } : undefined}>
                 {boot.dictionary.skills.map((s) => (
-                  <button key={s.key} className={`big-btn skill-btn ${draft.skill === s.key ? 'selected' : ''} ${restricted && allowedSkill(s.key) ? 'expected' : ''}`} disabled={draft.playerId === undefined || !allowedSkill(s.key)} onClick={() => pickSkill(s)}>
+                  <button key={s.key} className={`big-btn skill-btn ${draft.skill === s.key ? 'selected' : ''} ${restricted && allowedSkill(s.key) ? 'expected' : ''}`} disabled={draft.playerId === undefined || !allowedSkill(s.key) || skillBlocked(s.key)} onClick={() => pickSkill(s)}>
                     {s.label.toUpperCase()}
                   </button>
                 ))}
               </div>
             </section>
           )}
-          {(wide || step === 'result' || step === 'extras' || step === 'confirm') && (
+          {(wide || step === 'result') && (
             <section aria-label="Resultado">
               {(wide || step === 'result') && (
                 <>
-                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''}</div>
+                  <div className="scout-col-title">3 · Resultado{skill ? ` · ${skill.label}` : ''} <span style={{ textTransform: 'none', letterSpacing: 0 }}>— se guarda al tocar</span></div>
+                  {skill?.key === 'serve' && settings.drawServe && draft.playerId !== undefined && (
+                    <div style={{ marginBottom: 12 }}>
+                      <ServeDraw value={draft.extras.serve ?? null} onChange={setServe} color={teamColor(boot, side)}
+                        receiver={teamShort(boot, other(side))} server={(() => { const p = draft.playerId ? players.get(draft.playerId) : null; return p ? `#${p.jerseyNumber} ${p.lastName}` : teamShort(boot, side); })()} />
+                    </div>
+                  )}
+                  {skill && askExtras(skill).length > 0 && draft.playerId !== undefined && (
+                    <div style={{ marginBottom: 12 }}><Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} /></div>
+                  )}
                   {!skill ? <div className="faint" style={{ padding: 8 }}>Elige jugador y acción.</div> : (
                     <div className="big-grid" style={{ gridTemplateColumns: '1fr' }}>
                       {skill.evaluations.map((e) => (
@@ -269,14 +298,6 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
                     </div>
                   )}
                 </>
-              )}
-              {(step === 'extras' || step === 'confirm') && skill && draft.evaluation && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: wide ? 16 : 0 }}>
-                  {askExtras(skill).length > 0 && (
-                    <Extras skill={skill} keys={askExtras(skill)} value={draft.extras} onChange={(extras) => setDraft((d) => ({ ...d, extras }))} />
-                  )}
-                  <div className="register-sticky"><button className="register-btn" onClick={() => register()} data-testid="register">REGISTRAR ACCIÓN</button></div>
-                </div>
               )}
             </section>
           )}
@@ -310,15 +331,17 @@ function Crumbs({ boot, draft, players, side }: { boot: Bootstrap; draft: Draft;
   return <span>{parts.map((x, i) => <span key={i}>{i > 0 && ' › '}<strong>{x}</strong></span>)}</span>;
 }
 
-function PlayerGrid({ boot, side, state, selected, onPick }: {
-  boot: Bootstrap; side: Side; state: NonNullable<ReturnType<typeof useLiveMatch>['state']>; selected?: string | null; onPick: (id: string | null) => void;
+function PlayerGrid({ boot, side, state, selected, serverId, onPick }: {
+  boot: Bootstrap; side: Side; state: NonNullable<ReturnType<typeof useLiveMatch>['state']>; selected?: string | null; serverId?: string | null; onPick: (id: string | null) => void;
 }) {
   const [showBench, setShowBench] = useState(false);
   const team = teamOf(boot, side);
   const color = teamColor(boot, side);
   const lineup = state.sets[state.sets.length - 1]?.lineups[side];
-  const courtIds = lineup ? SLOTS.map((s) => lineup.slots[s]).filter((x): x is string => !!x) : [];
-  const liberoIds = lineup?.liberos ?? [];
+  // Players physically on court, by rotational position (the libero stands in for the player it replaced).
+  const court = lineup ? courtOf(lineup.slots, lineup.libero) : {};
+  const courtIds = lineup ? SLOTS.map((s) => court[s]).filter((x): x is string => !!x) : [];
+  const liberoIds = (lineup?.liberos ?? []).filter((id) => !courtIds.includes(id));
   const byId = new Map(team.roster.map((p) => [p.playerId, p]));
   const primary = lineup
     ? [...courtIds, ...liberoIds].map((id) => byId.get(id)).filter((p): p is RosterPlayer => !!p)
@@ -326,10 +349,10 @@ function PlayerGrid({ boot, side, state, selected, onPick }: {
   const bench = lineup ? team.roster.filter((p) => !courtIds.includes(p.playerId) && !liberoIds.includes(p.playerId)) : [];
 
   const btn = (p: RosterPlayer, isBench = false) => (
-    <button key={p.playerId} className={`big-btn player-btn ${isBench ? 'bench' : ''} ${selected === p.playerId ? 'selected' : ''}`}
+    <button key={p.playerId} className={`big-btn player-btn ${isBench ? 'bench' : ''} ${selected === p.playerId ? 'selected' : ''} ${serverId === p.playerId ? 'expected' : ''}`}
       style={{ ['--team' as string]: color }} onClick={() => onPick(p.playerId)} aria-label={`${p.jerseyNumber} ${p.firstName} ${p.lastName}`}>
       <span className="num">{p.jerseyNumber}</span>
-      <span className="who"><b>{p.lastName}</b><span className="sub">{p.firstName} · {POSITION_ABBR_ES[p.position]}</span></span>
+      <span className="who"><b>{p.lastName}</b><span className="sub">{p.firstName} · {POSITION_ABBR_ES[p.position]}{serverId === p.playerId ? ' · SACA' : ''}</span></span>
     </button>
   );
   return (
@@ -395,8 +418,9 @@ function SettingsSheet({ settings, onChange, onClose, boot, presence }: { settin
       <div role="dialog" aria-label="Ajustes del controlador">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}><h2 style={{ fontSize: 22 }}>Ajustes de registro</h2><div style={{ flex: 1 }} /><BrandLogo height={28} /></div>
         <p className="faint" style={{ margin: 0, fontSize: 13 }}>{boot.match.homeName} – {boot.match.awayName} · {presence} dispositivo{presence === 1 ? '' : 's'} conectado{presence === 1 ? '' : 's'}</p>
-        <div className="toggle-row"><span>Pedir confirmación («Registrar acción»)</span>
-          <Switch label="Pedir confirmación" checked={settings.confirm} onChange={(v) => onChange({ ...settings, confirm: v })} /></div>
+        <div className="toggle-row"><span>Dibujar la dirección del saque</span>
+          <Switch label="Dibujar la dirección del saque" checked={settings.drawServe} onChange={(v) => onChange({ ...settings, drawServe: v })} /></div>
+        <p className="faint" style={{ margin: 0, fontSize: 13 }}>Cada acción se guarda al tocar su valoración. «Deshacer» la anula en todos los dispositivos.</p>
         <div className="toggle-row"><span>Cambio automático de equipo (saque → recepción del rival…)</span>
           <Switch label="Cambio automático de equipo" checked={settings.auto} onChange={(v) => onChange({ ...settings, auto: v })} /></div>
         <h3 style={{ marginTop: 8 }}>Detalles opcionales a pedir</h3>

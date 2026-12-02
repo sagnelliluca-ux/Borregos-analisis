@@ -6,16 +6,21 @@
 2. Pulsa **Conectar dispositivos**: aparece un **QR** y un **código de 6 cifras** (válido 24 h).
 3. **Móvil / iPad**: escanea el QR con la cámara (entra directamente) o abre `http://<IP-del-ordenador>:4000/join`
    y teclea el código en el teclado numérico grande. No hace falta cuenta.
-4. Cualquier dispositivo inicia el set («¿Quién saca primero?»), usando las alineaciones guardadas.
-5. Registro: **Jugador → Acción → Resultado → (detalles opcionales) → REGISTRAR ACCIÓN**.
-   Tras registrar vuelve al instante a la selección de jugador. En iPad horizontal / pantallas anchas los
-   tres pasos se ven a la vez (3 toques + registrar).
-6. El ordenador muestra marcador, rotaciones, saque, estadísticas por jugador y equipo y el feed de rallies,
-   con **Corregir** y **Anular** por acción. *Cerrar sesión compartida* desconecta todos los móviles.
+4. Antes de cada set, cualquier dispositivo abre **Alineación inicial** (ver `docs/ROTATION.md`): colocador →
+   posición rotacional inicial del colocador → el opuesto se coloca solo en su diagonal → diagonal de receptores
+   → receptores, centrales y líberos, con la pista y las tres diagonales a la vista. Después «¿Quién saca
+   primero?» y **Confirmar e iniciar set**. Se parte de la alineación guardada del equipo, si existe.
+5. Registro: **Jugador → Acción → Valoración**. **Tocar la valoración guarda la acción** (no hay botón
+   «Registrar»): actualiza marcador, rally, rotación y estadísticas y se sincroniza con los demás dispositivos.
+   En el saque el **sacador lo identifica el sistema** (P1 del equipo que saca) y se puede **dibujar la flecha
+   del saque** antes de valorar. «Deshacer» (abajo, siempre visible) anula la última acción del dispositivo.
+6. El ordenador muestra marcador, sacador actual, rotación de ambos equipos, líbero, estadísticas por jugador y
+   equipo y el feed de rallies, con **Corregir** y **Anular** por acción. *Cerrar sesión compartida* desconecta
+   todos los móviles.
 
-Ajustes del controlador (⚙): pedir o no confirmación; qué detalles pedir (zona de origen, zona de destino,
-tipo, bloqueadores). Todos desactivados por defecto para máxima velocidad. La dirección se deriva de
-origen → destino; la rotación se calcula sola a partir de la alineación y del marcador.
+Ajustes del controlador (⚙): cambio automático de equipo; dibujar la dirección del saque; qué detalles pedir
+(zona de origen, zona de destino, tipo, bloqueadores), que aparecen encima de las valoraciones. La rotación y
+el sacador los calcula el motor de reglas a partir de la alineación y de los rallies.
 
 ## Cambio automático de equipo (un solo dispositivo para ambos equipos)
 Activado por defecto (Ajustes del controlador → «Cambio automático de equipo»). El controlador deduce la siguiente

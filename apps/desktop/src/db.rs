@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub type Db = Arc<Mutex<Connection>>;
 
 /// Ordered migrations; PRAGMA user_version records how many have been applied.
-const MIGRATIONS: &[&str] = &[include_str!("../assets/schema.sql"), include_str!("../assets/schema_v2.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("../assets/schema.sql"), include_str!("../assets/schema_v2.sql"), include_str!("../assets/schema_v3.sql")];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(
