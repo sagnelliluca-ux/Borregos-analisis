@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { computeStats, replay, type CodingDictionary, type MatchRules, type MatchState, type MatchStats } from '@volleyscope/domain';
 import type { LineupRole, LineupSystem, Position } from '@volleyscope/domain';
-import { LiveSync, type SyncSnapshot } from './sync';
+import { LiveSync, type DeviceRole, type SyncSnapshot } from './sync';
 import { localStore } from './store';
 
 export interface RosterPlayer { playerId: string; jerseyNumber: number; position: Position; firstName: string; lastName: string; isCaptain?: boolean }
@@ -49,9 +49,9 @@ export interface LiveMatch {
   rules: MatchRules | null;
 }
 
-const EMPTY: SyncSnapshot = { ops: [], status: 'connecting', pendingCount: 0, presence: [], lastError: null, loaded: false };
+const EMPTY: SyncSnapshot = { ops: [], status: 'connecting', pendingCount: 0, presence: [], lastError: null, loaded: false, stream: null };
 
-export function useLiveMatch(matchId: string, token: string | null, label?: string): LiveMatch {
+export function useLiveMatch(matchId: string, token: string | null, label?: string, role: DeviceRole = 'scout'): LiveMatch {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<BootError | null>(null);
   const [sync, setSync] = useState<LiveSync | null>(null);
@@ -61,11 +61,11 @@ export function useLiveMatch(matchId: string, token: string | null, label?: stri
     setBoot(null);
     setBootError(null);
     loadBootstrap(matchId, token).then((b) => alive && setBoot(b)).catch((e) => alive && setBootError(e));
-    const s = new LiveSync(matchId, token, label);
+    const s = new LiveSync(matchId, token, label, role);
     setSync(s);
     void s.start();
     return () => { alive = false; s.stop(); };
-  }, [matchId, token, label]);
+  }, [matchId, token, label, role]);
 
   const snap = useSyncExternalStore(
     (cb) => (sync ? sync.subscribe(cb) : () => {}),

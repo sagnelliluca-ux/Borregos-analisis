@@ -10,6 +10,7 @@ mod players;
 mod dashboard;
 mod matches;
 pub mod live;
+pub mod stream;
 mod system;
 mod lineup;
 mod media;
@@ -38,9 +39,12 @@ pub struct AppState {
     pub db: Db,
     pub jwt_secret: Vec<u8>,
     pub hub: live::Hub,
+    pub streams: stream::Streams,
     pub data_dir: PathBuf,
     pub db_path: PathBuf,
     pub port: std::sync::atomic::AtomicU16,
+    /// HTTPS port (0 = not available).
+    pub https_port: std::sync::atomic::AtomicU16,
     pub gui: bool,
 }
 pub type St = Arc<AppState>;

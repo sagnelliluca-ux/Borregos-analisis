@@ -17,6 +17,7 @@ import dashboardRoutes from './routes/dashboard.js';
 import matchRoutes from './routes/matches.js';
 import liveRoutes from './routes/live.js';
 import { LiveHub } from './lib/hub.js';
+import { StreamManager } from './lib/stream.js';
 import systemRoutes from './routes/system.js';
 import videoRoutes from './routes/video.js';
 import { tmpdir } from 'node:os';
@@ -58,6 +59,8 @@ export async function buildApp(opts: AppOptions) {
   const hub = new LiveHub(opts.db, opts.databaseUrl ?? null, app.log);
   await hub.start();
   app.addHook('onClose', async () => { await hub.stop(); });
+  const streams = new StreamManager((m, msg) => hub.send(m, msg), app.log);
+  app.addHook('onClose', async () => { streams.stopAll(); });
 
   // CSRF defence in depth (cookie is also SameSite=Strict): state-changing requests must be JSON,
   // which a cross-site HTML form cannot send without a CORS preflight.
@@ -100,9 +103,9 @@ export async function buildApp(opts: AppOptions) {
     await secured.register(systemRoutes, { prefix: '/system', hub });
   }, { prefix: '/api' });
   // Video analysis: authenticates per request (staff session or a device joined to that match).
-  await app.register(videoRoutes, { prefix: '/api', dataDir: opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data') });
+  await app.register(videoRoutes, { prefix: '/api', dataDir: opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data'), streams });
   // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
-  await app.register(liveRoutes, { prefix: '/api/live', hub });
+  await app.register(liveRoutes, { prefix: '/api/live', hub, streams });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     await app.register(fastifyStatic, { root: opts.webDist, wildcard: true });

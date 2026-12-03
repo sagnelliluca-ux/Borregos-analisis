@@ -5,7 +5,25 @@ import { serverNow, syncClock } from '../clock';
 
 export type SyncStatus = 'connecting' | 'connected' | 'syncing' | 'pending' | 'offline' | 'revoked';
 
-export interface PresenceDevice { deviceId: string; label: string; kind: string; connectedAt: string }
+export type DeviceRole = 'scout' | 'camera' | 'overlay' | 'studio';
+export interface PresenceDevice { deviceId: string; label: string; kind: string; role?: DeviceRole; connectedAt: string }
+
+/** Live stream state pushed by the server (no stream keys). */
+export interface StreamOverlayPrefs { show: boolean; position: 'tl' | 'tr' | 'bl' | 'br'; sets: boolean; serve: boolean; title: string }
+export interface StreamState {
+  status: 'idle' | 'waiting' | 'starting' | 'live' | 'error' | 'ended';
+  overlay: StreamOverlayPrefs;
+  videoId: string | null;
+  startedAt: number | null;
+  error: string | null;
+  format: 'landscape' | 'portrait';
+  quality: '720p' | '1080p';
+  stats: { kbps: number | null; fps: number | null; speed: number | null; seconds: number };
+  destinations: { name: string; platform: string; target: string; failed: boolean }[];
+  /** The phone camera that goes live (null = any). */
+  cameraId: string | null;
+}
+export type SignalHandler = (from: string, data: any) => void;
 
 export interface SyncSnapshot {
   ops: StoredOp[];
@@ -14,6 +32,7 @@ export interface SyncSnapshot {
   presence: PresenceDevice[];
   lastError: string | null;
   loaded: boolean;
+  stream: StreamState | null;
 }
 
 const BATCH = 100;
@@ -43,12 +62,14 @@ export class LiveSync {
   private revoked = false;
   private lastPostFailed = false;
   private presence: PresenceDevice[] = [];
+  private stream: StreamState | null = null;
+  private signalHandlers = new Set<SignalHandler>();
   private lastError: string | null = null;
   private loaded = false;
   private listeners = new Set<(s: SyncSnapshot) => void>();
   private snapshot: SyncSnapshot;
 
-  constructor(readonly matchId: string, private token: string | null, private label = defaultDeviceLabel()) {
+  constructor(readonly matchId: string, private token: string | null, private label = defaultDeviceLabel(), private role: DeviceRole = 'scout') {
     this.snapshot = this.build();
   }
 
@@ -71,6 +92,15 @@ export class LiveSync {
     if (this.wsTimer) clearTimeout(this.wsTimer);
     this.ws?.close();
   }
+
+  /** Peer-to-peer message (WebRTC offer/answer/ICE, camera commands) to one device of this match, via the server. */
+  signal(to: string, data: unknown): boolean {
+    if (!this.ws || !this.wsOpen) return false;
+    this.ws.send(JSON.stringify({ type: 'signal', to, data }));
+    return true;
+  }
+  onSignal(fn: SignalHandler): () => void { this.signalHandlers.add(fn); return () => this.signalHandlers.delete(fn); }
+  get connected() { return this.wsOpen; }
 
   subscribe(fn: (s: SyncSnapshot) => void): () => void {
     this.listeners.add(fn);
@@ -151,7 +181,7 @@ export class LiveSync {
   private connect() {
     if (this.closed || this.revoked) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const q = new URLSearchParams({ deviceId: this.deviceId, label: this.label, kind: deviceKind() });
+    const q = new URLSearchParams({ deviceId: this.deviceId, label: this.label, kind: deviceKind(), role: this.role });
     if (this.token) q.set('token', this.token);
     const ws = new WebSocket(`${proto}://${location.host}/api/live/${this.matchId}/ws?${q}`);
     this.ws = ws;
@@ -167,6 +197,8 @@ export class LiveSync {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'ops') void this.merge(msg.ops as MatchOp[]);
       else if (msg.type === 'presence') { this.presence = msg.devices; this.emit(); }
+      else if (msg.type === 'stream') { this.stream = msg.stream; this.emit(); }
+      else if (msg.type === 'signal') { for (const h of this.signalHandlers) h(msg.from, msg.data); }
       else if (msg.type === 'resync') ws.send(JSON.stringify({ type: 'hello', since: this.maxServerSeq() }));
       else if (msg.type === 'revoked' || (msg.type === 'error' && msg.status === 401)) {
         this.revoked = true;
@@ -227,7 +259,7 @@ export class LiveSync {
     else if (pendingCount > 0) status = 'pending';
     else if (!this.wsOpen) status = this.wsFailures > 0 ? 'offline' : 'connecting';
     else status = 'connected';
-    return { ops, status, pendingCount, presence: this.presence, lastError: this.lastError, loaded: this.loaded };
+    return { ops, status, pendingCount, presence: this.presence, lastError: this.lastError, loaded: this.loaded, stream: this.stream };
   }
 
   private emit() {

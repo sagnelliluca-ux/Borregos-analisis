@@ -2,7 +2,8 @@ import pg from 'pg';
 import type { WebSocket } from 'ws';
 import type { FastifyBaseLogger } from 'fastify';
 
-export interface DeviceInfo { id: string; label: string; kind: 'desktop' | 'phone' | 'tablet' }
+/** role: what the device does in this match (scout controller, phone camera, OBS overlay, studio screen). */
+export interface DeviceInfo { id: string; label: string; kind: 'desktop' | 'phone' | 'tablet'; role?: 'scout' | 'camera' | 'overlay' | 'studio' }
 interface Conn { socket: WebSocket; matchId: string; device: DeviceInfo; connectedAt: string; alive: boolean }
 
 export const OP_COLS = `id, device_id AS "deviceId", device_seq AS "deviceSeq", payload, server_seq AS "serverSeq",
@@ -86,8 +87,8 @@ export class LiveHub {
   }
 
   connected(matchId: string) {
-    const seen = new Map<string, { deviceId: string; label: string; kind: string; connectedAt: string }>();
-    for (const c of this.conns.get(matchId) ?? []) seen.set(c.device.id, { deviceId: c.device.id, label: c.device.label, kind: c.device.kind, connectedAt: c.connectedAt });
+    const seen = new Map<string, { deviceId: string; label: string; kind: string; role: string; connectedAt: string }>();
+    for (const c of this.conns.get(matchId) ?? []) seen.set(c.device.id, { deviceId: c.device.id, label: c.device.label, kind: c.device.kind, role: c.device.role ?? 'scout', connectedAt: c.connectedAt });
     return [...seen.values()];
   }
 
@@ -116,6 +117,12 @@ export class LiveHub {
   send(matchId: string, msg: unknown) {
     const data = JSON.stringify(msg);
     for (const c of this.conns.get(matchId) ?? []) if (c.socket.readyState === 1) c.socket.send(data);
+  }
+
+  /** Message for one device of the match (all its open connections), e.g. WebRTC signalling. */
+  sendTo(matchId: string, deviceId: string, msg: unknown) {
+    const data = JSON.stringify(msg);
+    for (const c of this.conns.get(matchId) ?? []) if (c.device.id === deviceId && c.socket.readyState === 1) c.socket.send(data);
   }
 
   private broadcastAll(msg: unknown) {

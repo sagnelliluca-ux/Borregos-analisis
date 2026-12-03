@@ -11,12 +11,12 @@ import { CurrentServerCard, RotationPanel } from '../components/RotationPanel';
 import { SetStartPanel, SyncBadge, describeAction, eff, ownSide, pct, playerIndex, teamColor, teamName, teamOf, teamShort } from '../components/live';
 import { ComparisonMeters, LeadChart, type MeterMetric } from '../components/charts';
 import { BrandLogo, ErrorAlert, Icon, Segmented } from '../components/ui';
-import { LiveRecorder } from '../components/video/LiveRecorder';
+import { StudioPanel } from '../components/video/StudioPanel';
 
 /** Desktop match center: scoreboard, connected devices, live statistics and the rally feed. */
 export function LiveMatchPage() {
   const { id } = useParams() as { id: string };
-  const live = useLiveMatch(id, null, 'Ordenador');
+  const live = useLiveMatch(id, null, 'Ordenador', 'studio');
   const { boot, bootError, state, snap, sync } = live;
   if (bootError) return <div className="page"><ErrorAlert error={bootError} /></div>;
   if (!boot || !state || !snap || !sync) {
@@ -78,7 +78,7 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
       )}
 
       {/* Live video: its own row, centred and large. */}
-      {canWrite && <div className="live-video-row"><LiveRecorder matchId={boot.match.id} /></div>}
+      {canWrite && <div className="live-video-row"><StudioPanel boot={boot} state={state} snap={snap} sync={sync} /></div>}
 
       <div className="live-grid">
         <div className="live-col">

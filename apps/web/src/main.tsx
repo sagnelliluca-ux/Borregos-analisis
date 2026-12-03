@@ -1,6 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MatchReportPage } from './pages/MatchReportPage';
+import { CameraPage } from './pages/CameraPage';
+import { OverlayPage } from './pages/OverlayPage';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/inter';
@@ -44,6 +46,9 @@ function Root() {
   const location = useLocation();
   // Phones and tablets join a match with a code/QR and need no account.
   if (location.pathname.startsWith('/join')) return <Routes><Route path="/join" element={<JoinPage />} /></Routes>;
+  // Phone camera (https) and OBS scoreboard: joined with the match code, no account.
+  if (location.pathname.startsWith('/camera')) return <Routes><Route path="/camera" element={<CameraPage />} /><Route path="/camera/:matchId" element={<CameraPage />} /></Routes>;
+  if (location.pathname.startsWith('/overlay')) return <Routes><Route path="/overlay" element={<OverlayPage />} /><Route path="/overlay/:matchId" element={<OverlayPage />} /></Routes>;
   if (location.pathname.startsWith('/scout/')) return <Routes><Route path="/scout/:matchId" element={<ScoutController />} /><Route path="/scout/:matchId/video" element={<DeviceVideoPage />} /></Routes>;
   if (loading) return <Splash />;
   if (!user) return <AuthPage />;

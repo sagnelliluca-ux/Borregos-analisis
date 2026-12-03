@@ -36,6 +36,11 @@ include_dir = "0.7"
 mime_guess = "2"
 dirs = "6"
 subtle = "2"
+base64 = "0.22"
+# HTTPS on the LAN (phones need a secure page for the camera): self-signed certificate, rustls with ring.
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 
 [target.'cfg(not(windows))'.dependencies]
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }

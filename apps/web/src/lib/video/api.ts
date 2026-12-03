@@ -40,8 +40,8 @@ export function videoApi(token: string | null = null) {
   return {
     streamUrl: (videoId: string) => `/api/videos/${videoId}/stream${token ? `?token=${encodeURIComponent(token)}` : ''}`,
     videos: (matchId?: string) => req<{ videos: VideoInfo[] }>('GET', `/videos${q({ matchId })}`),
-    createVideo: (b: { matchId: string; label: string; source: VideoInfo['source']; fileName?: string; mime?: string; url?: string; originMs?: number }) =>
-      req<{ video: VideoInfo }>('POST', '/videos', b),
+    createVideo: (b: { matchId: string; label: string; source: VideoInfo['source']; fileName?: string; mime?: string; url?: string; originMs?: number; stream?: boolean; hasAudio?: boolean }) =>
+      req<{ video: VideoInfo; streaming?: boolean }>('POST', '/videos', b),
     updateVideo: (id: string, b: { label?: string; offsetMs?: number; originMs?: number | null; durationMs?: number }) => req<{ video: VideoInfo }>('PATCH', `/videos/${id}`, b),
     deleteVideo: (id: string) => req<{ ok: true }>('DELETE', `/videos/${id}`),
     finalize: (id: string, durationMs?: number) => req<{ video: VideoInfo }>('POST', `/videos/${id}/finalize`, durationMs != null ? { durationMs } : {}),

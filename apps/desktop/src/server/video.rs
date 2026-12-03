@@ -40,6 +40,17 @@ fn who(s: &St, headers: &HeaderMap, q: &HashMap<String, String>) -> ApiResult<Wh
     let u = session_user(s, headers)?;
     Ok(Who { can_write: u.can_edit(), org_id: u.org_id, user_id: Some(u.id), device_match: None })
 }
+/// Staff editor, or a phone joined to the match acting as its camera (live recordings of its own match only).
+fn recorder(s: &St, headers: &HeaderMap) -> ApiResult<Who> {
+    let w = who(s, headers, &HashMap::new())?;
+    if w.user_id.is_some() && !w.can_write { return Err(ApiError::forbidden("Tu rol no permite editar")); }
+    Ok(w)
+}
+fn device_recording_only(w: &Who, v: &Value) -> ApiResult<()> {
+    if w.user_id.is_none() && v["source"] != "recording" { return Err(ApiError::forbidden("Este dispositivo solo puede subir su grabación")); }
+    Ok(())
+}
+
 fn staff(s: &St, headers: &HeaderMap, write: bool) -> ApiResult<Who> {
     let w = who(s, headers, &HashMap::new())?;
     if w.user_id.is_none() { return Err(ApiError::forbidden("Solo el cuerpo técnico puede hacer esto")); }
@@ -119,7 +130,7 @@ async fn list_videos(State(s): State<St>, headers: HeaderMap, Query(q): Query<Ha
 }
 
 async fn create_video(State(s): State<St>, headers: HeaderMap, b: Bytes) -> ApiResult<Response> {
-    let w = staff(&s, &headers, true)?;
+    let w = recorder(&s, &headers)?;
     let b = body(&b)?;
     let mut v = V::new(&b);
     let match_id = v.uuid("matchId");
@@ -128,7 +139,13 @@ async fn create_video(State(s): State<St>, headers: HeaderMap, b: Bytes) -> ApiR
     let file_name = v.so("fileName", 255);
     let mime = v.so("mime", 100);
     let url = v.so("url", 2000);
-    let origin = v.int_opt("originMs", 1, i64::MAX);
+ let origin = v.int_opt("originMs", 1, i64::MAX);
+    // Phone camera: this recording part is also streamed live (when a stream is armed for the match).
+    let stream = v.bo("stream").unwrap_or(false);
+    let has_audio = v.bo("hasAudio").unwrap_or(true);
+    if w.user_id.is_none() && (source != "recording" || w.device_match.as_deref() != Some(match_id.as_str())) {
+        return Err(ApiError::forbidden("Este dispositivo solo puede grabar su partido"));
+    }
     if source == "url" && !url.as_deref().map_or(false, |u| u.starts_with("http://") || u.starts_with("https://")) { v.custom("url", "Falta la dirección del video"); }
     v.finish()?;
     let id = new_id();
@@ -144,14 +161,18 @@ async fn create_video(State(s): State<St>, headers: HeaderMap, b: Bytes) -> ApiR
         tokio::fs::write(file_of(&s, &id), b"").await.map_err(|e| ApiError::new(500, e.to_string()))?;
     }
     crate::monitor::global().info("video", &format!("Video añadido: «{label}» ({source})"));
-    Ok(created(json!({ "video": load_video(&s, &w, &id)? })))
+    let streaming = if stream && source == "recording" {
+        super::stream::Streams::attach(&s, &match_id, &id, mime.as_deref().unwrap_or("video/webm"), has_audio).await
+    } else { false };
+    Ok(created(json!({ "video": load_video(&s, &w, &id)?, "streaming": streaming })))
 }
 
 /// Resumable chunked upload: each chunk says where it starts; a mismatch returns the size to resume from.
 async fn upload_chunk(State(s): State<St>, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>, b: Bytes) -> ApiResult<Json<Value>> {
-    let w = staff(&s, &headers, true)?;
+    let w = recorder(&s, &headers)?;
     let offset: u64 = q.get("offset").and_then(|o| o.parse().ok()).ok_or_else(|| ApiError::new(400, "Datos no válidos"))?;
     let v = load_video(&s, &w, &id)?;
+    device_recording_only(&w, &v)?;
     if v["source"] == "url" { return Err(ApiError::new(400, "Este video es una dirección externa")); }
     if v["status"] != "uploading" { return Err(ApiError::new(409, "El video ya está cerrado")); }
     if b.is_empty() { return Err(ApiError::new(400, "Bloque vacío")); }
@@ -161,18 +182,21 @@ async fn upload_chunk(State(s): State<St>, headers: HeaderMap, Path(id): Path<St
     let mut f = tokio::fs::OpenOptions::new().append(true).open(&path).await.map_err(|e| ApiError::new(500, e.to_string()))?;
     f.write_all(&b).await.map_err(|e| ApiError::new(500, e.to_string()))?;
     f.flush().await.ok();
+    s.streams.feed(&id, b.clone());
     let new_size = size + b.len() as u64;
     db::lock(&s.db).execute("UPDATE videos SET size_bytes = ?2 WHERE id = ?1", (&id, new_size as i64))?;
     Ok(Json(json!({ "sizeBytes": new_size })))
 }
 
 async fn finalize(State(s): State<St>, headers: HeaderMap, Path(id): Path<String>, b: Bytes) -> ApiResult<Json<Value>> {
-    let w = staff(&s, &headers, true)?;
+    let w = recorder(&s, &headers)?;
     let b = body(&b)?;
     let mut vv = V::new(&b);
     let client_duration = vv.int_opt("durationMs", 0, i64::MAX);
     vv.finish()?;
     let v = load_video(&s, &w, &id)?;
+    device_recording_only(&w, &v)?;
+    super::stream::Streams::video_ended(&s, &id);
     if v["source"] == "url" { return Ok(Json(json!({ "video": v }))); }
     let path = file_of(&s, &id);
     if tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0) == 0 { return Err(ApiError::new(400, "El video está vacío")); }
@@ -189,7 +213,7 @@ async fn finalize(State(s): State<St>, headers: HeaderMap, Path(id): Path<String
 }
 
 async fn update_video(State(s): State<St>, headers: HeaderMap, Path(id): Path<String>, b: Bytes) -> ApiResult<Json<Value>> {
-    let w = staff(&s, &headers, true)?;
+    let w = recorder(&s, &headers)?;
     let b = body(&b)?;
     let mut v = V::new(&b);
     let label = if v.has("label") { Some(v.s("label", 1, 80)) } else { None };
@@ -198,7 +222,9 @@ async fn update_video(State(s): State<St>, headers: HeaderMap, Path(id): Path<St
     let origin_set = b.get("originMs").is_some();
     let origin = v.int_opt("originMs", 1, i64::MAX);
     v.finish()?;
-    load_video(&s, &w, &id)?;
+    device_recording_only(&w, &load_video(&s, &w, &id)?)?;
+    // A camera only sets its own start time.
+    let (label, offset) = if w.user_id.is_none() { (None, None) } else { (label, offset) };
     db::lock(&s.db).execute(
         "UPDATE videos SET label = COALESCE(?2, label), offset_ms = COALESCE(?3, offset_ms), duration_ms = COALESCE(?4, duration_ms),
            origin_ms = CASE WHEN ?5 THEN ?6 ELSE origin_ms END WHERE id = ?1",

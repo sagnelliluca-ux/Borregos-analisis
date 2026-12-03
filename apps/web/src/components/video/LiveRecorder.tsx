@@ -1,56 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ApiError, errorText } from '../../lib/api';
+import { errorText } from '../../lib/api';
 import { serverNow, syncClock } from '../../lib/clock';
 import { fmtMs, videoApi, type VideoInfo } from '../../lib/video/api';
 import { VideoPlayer } from './VideoPlayer';
 import { Icon } from '../ui';
 
-const MIMES = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'];
-const pickMime = () => (typeof MediaRecorder === 'undefined' ? null : MIMES.find((m) => MediaRecorder.isTypeSupported(m)) ?? '');
-const MAX_PUT = 8 * 1024 * 1024;
-
-/**
- * Streams recorded bytes to the server while recording (append-only, resumable). Bytes stay in memory
- * until the server confirms them, so a dropped connection only delays the upload.
- */
-class Appender {
-  private pending: Blob = new Blob([]);
-  private base = 0;
-  private busy = false;
-  private retry = 0;
-  constructor(private videoId: string, private mime: string, private onState: (sent: number, queued: number, err: string | null) => void) {}
-  push(b: Blob) { this.pending = new Blob([this.pending, b], { type: this.mime }); this.report(null); void this.pump(); }
-  get queued() { return this.pending.size; }
-  private report(err: string | null) { this.onState(this.base, this.pending.size, err); }
-  async pump(): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    try {
-      while (this.pending.size) {
-        const chunk = this.pending.slice(0, MAX_PUT);
-        try {
-          const res = await fetch(`/api/videos/${this.videoId}/content?offset=${this.base}`, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/octet-stream' }, body: chunk });
-          const data = await res.json().catch(() => null);
-          if (res.status === 409 && typeof data?.details?.sizeBytes === 'number') {
-            const s = data.details.sizeBytes as number; // server already has part of it
-            this.pending = this.pending.slice(Math.max(0, s - this.base)); this.base = s; continue;
-          }
-          if (!res.ok) throw new ApiError(res.status, data?.error ?? 'Error al subir');
-          this.base = data.sizeBytes; this.pending = this.pending.slice(chunk.size); this.retry = 0;
-          this.report(null);
-        } catch (e) {
-          if (e instanceof ApiError && e.status < 500) { this.report(errorText(e)); return; }
-          this.retry = Math.min(this.retry + 1, 6);
-          this.report(`Sin conexión: reintentando (${this.pending.size > 1e6 ? `${(this.pending.size / 1e6).toFixed(1)} MB` : 'datos'} en espera)`);
-          await new Promise((r) => setTimeout(r, 1000 * this.retry));
-        }
-      }
-    } finally { this.busy = false; }
-  }
-  async drain(): Promise<void> { while (this.pending.size) { await this.pump(); if (this.pending.size) await new Promise((r) => setTimeout(r, 500)); } }
-}
+import { Appender, pickMime } from '../../lib/video/recorder';
 
 type Phase = 'idle' | 'preview' | 'recording' | 'finishing' | 'done';
 

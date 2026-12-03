@@ -33,6 +33,7 @@ const seed = await page.evaluate(async (stamp) => {
 }, Date.now());
 await page.reload();
 await page.goto(`${BASE}/matches/${seed.match}/live`);
+await page.getByText('Usar la cámara de este computador').click(); // inside «Cámaras y transmisión»
 await page.getByTestId('live-recorder').getByRole('button', { name: 'Activar cámara' }).click();
 await page.getByTestId('rec-start').click();
 await page.getByTestId('rec-time').waitFor();

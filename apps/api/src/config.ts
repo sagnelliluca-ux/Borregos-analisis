@@ -14,5 +14,10 @@ export const config = {
   // 0.0.0.0 so phones and tablets on the venue network can reach this computer.
   host: process.env.HOST ?? '0.0.0.0',
   secureCookies: isProd,
+  // HTTPS for phone cameras on the LAN (0 disables it).
+  httpsPort: Number(process.env.HTTPS_PORT ?? 4443),
   sessionDays: 14,
 };
+
+/** Values known only once the server is running (e.g. the HTTPS port actually bound). */
+export const runtime: { httpsPort: number | null } = { httpsPort: null };

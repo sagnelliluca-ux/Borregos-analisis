@@ -34,16 +34,16 @@ use tokio::sync::mpsc;
 const SESSION_HOURS: i64 = 24;
 
 // ───────────── Realtime hub ─────────────
-struct Conn { id: u64, device_id: String, label: String, kind: String, connected_at: String, tx: mpsc::UnboundedSender<Message> }
+struct Conn { id: u64, device_id: String, label: String, kind: String, role: String, connected_at: String, tx: mpsc::UnboundedSender<Message> }
 
 #[derive(Default)]
 pub struct Hub { conns: Mutex<HashMap<String, Vec<Conn>>>, next: AtomicU64 }
 
 impl Hub {
-    fn add(&self, match_id: &str, device_id: &str, label: &str, kind: &str, tx: mpsc::UnboundedSender<Message>) -> u64 {
+    fn add(&self, match_id: &str, device_id: &str, label: &str, kind: &str, role: &str, tx: mpsc::UnboundedSender<Message>) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.conns.lock().unwrap_or_else(|e| e.into_inner()).entry(match_id.into()).or_default().push(Conn {
-            id, device_id: device_id.into(), label: label.into(), kind: kind.into(), connected_at: now(), tx,
+            id, device_id: device_id.into(), label: label.into(), kind: kind.into(), role: role.into(), connected_at: now(), tx,
         });
         self.broadcast_presence(match_id);
         id
@@ -60,7 +60,7 @@ impl Hub {
         let mut seen: Vec<Value> = vec![];
         for c in m.get(match_id).map(|v| v.as_slice()).unwrap_or(&[]) {
             if !seen.iter().any(|d| d["deviceId"] == c.device_id) {
-                seen.push(json!({ "deviceId": c.device_id, "label": c.label, "kind": c.kind, "connectedAt": c.connected_at }));
+                seen.push(json!({ "deviceId": c.device_id, "label": c.label, "kind": c.kind, "role": c.role, "connectedAt": c.connected_at }));
             }
         }
         seen
@@ -75,6 +75,14 @@ impl Hub {
         let text = msg.to_string();
         let m = self.conns.lock().unwrap_or_else(|e| e.into_inner());
         for c in m.get(match_id).map(|v| v.as_slice()).unwrap_or(&[]) { let _ = c.tx.send(Message::Text(text.clone().into())); }
+    }
+    /// Broadcast to every device of a match (used by the stream manager).
+    pub fn send_public(&self, match_id: &str, msg: &Value) { self.send(match_id, msg); }
+    /// Message for one device of the match (all its connections), e.g. WebRTC signalling.
+    fn send_to(&self, match_id: &str, device_id: &str, msg: &Value) {
+        let text = msg.to_string();
+        let m = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+        for c in m.get(match_id).map(|v| v.as_slice()).unwrap_or(&[]) { if c.device_id == device_id { let _ = c.tx.send(Message::Text(text.clone().into())); } }
     }
     fn broadcast_presence(&self, match_id: &str) { self.send(match_id, &json!({ "type": "presence", "devices": self.connected(match_id) })); }
     /// Disconnect devices after their access was revoked (organiser screens stay unless targeted).
@@ -133,6 +141,91 @@ pub fn routes() -> Router<St> {
         .route("/{mid}/ops", get(get_ops).post(post_ops))
         .route("/{mid}/status", post(set_status))
         .route("/{mid}/ws", get(ws))
+        .route("/{mid}/stream", get(get_stream))
+        .route("/{mid}/stream/start", post(start_stream))
+        .route("/{mid}/stream/stop", post(stop_stream))
+        .route("/{mid}/stream/overlay-settings", axum::routing::put(stream_overlay_settings))
+        .route("/{mid}/stream/overlay", axum::routing::put(stream_overlay).layer(axum::extract::DefaultBodyLimit::max(4_000_000)))
+}
+
+// ───────────── Live streaming (validation mirrors the zod schema in apps/api/src/routes/live.ts) ─────────────
+fn bad(path: &str, msg: &str) -> ApiError { ApiError::new(400, "Datos no válidos").with_details(json!([{ "path": path, "message": msg }])) }
+
+fn overlay_prefs(v: &Value) -> ApiResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("overlay", "Tipo de dato no válido"))?;
+    if o.keys().any(|k| !["show", "position", "sets", "serve", "title"].contains(&k.as_str())) { return Err(bad("overlay", "Campo no permitido")); }
+    let b = |k: &str| o.get(k).and_then(|x| x.as_bool()).ok_or_else(|| bad(k, "Debe ser verdadero o falso"));
+    let position = o.get("position").and_then(|x| x.as_str()).filter(|p| ["tl", "tr", "bl", "br"].contains(p)).ok_or_else(|| bad("position", "Opción no válida"))?;
+    let title = o.get("title").and_then(|x| x.as_str()).map(|t| t.trim().to_string()).ok_or_else(|| bad("title", "Campo obligatorio"))?;
+    if title.chars().count() > 60 { return Err(bad("title", "Máximo 60 caracteres")); }
+    Ok(json!({ "show": b("show")?, "position": position, "sets": b("sets")?, "serve": b("serve")?, "title": title }))
+}
+
+async fn get_stream(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    principal(&s, &headers, &q, &mid)?;
+    Ok(Json(json!({ "stream": s.streams.public(&mid) })))
+}
+
+async fn start_stream(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, b: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    organiser(&s, &headers, &mid)?;
+    let b = super::body(&b)?;
+    let o = b.as_object().ok_or_else(|| bad("", "Tipo de dato no válido"))?;
+    if o.keys().any(|k| !["destinations", "format", "quality", "overlay", "cameraId"].contains(&k.as_str())) { return Err(bad("", "Campo no permitido")); }
+    let camera_id = match o.get("cameraId") {
+        None | Some(Value::Null) => None,
+        Some(x) => Some(x.as_str().filter(|d| is_uuid(d)).map(String::from).ok_or_else(|| bad("cameraId", "Identificador no válido"))?),
+    };
+    let arr = o.get("destinations").and_then(|x| x.as_array()).ok_or_else(|| bad("destinations", "Campo obligatorio"))?;
+    if arr.is_empty() || arr.len() > 4 { return Err(bad("destinations", "Entre 1 y 4 destinos")); }
+    let mut dests = vec![];
+    for d in arr {
+        let d = d.as_object().ok_or_else(|| bad("destinations", "Tipo de dato no válido"))?;
+        if d.keys().any(|k| !["name", "platform", "url"].contains(&k.as_str())) { return Err(bad("destinations", "Campo no permitido")); }
+        let name = d.get("name").and_then(|x| x.as_str()).map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x.chars().count() <= 40).ok_or_else(|| bad("name", "Entre 1 y 40 caracteres"))?;
+        let platform = d.get("platform").and_then(|x| x.as_str()).filter(|p| ["youtube", "facebook", "instagram", "tiktok", "twitch", "custom"].contains(p)).ok_or_else(|| bad("platform", "Opción no válida"))?;
+        let url = d.get("url").and_then(|x| x.as_str()).map(|x| x.trim().to_string()).unwrap_or_default();
+        let ok = (url.starts_with("rtmp://") || url.starts_with("rtmps://")) && url.len() <= 600 && url.len() > 9
+            && !url.chars().any(|c| c.is_whitespace() || "|[]'\"".contains(c));
+        if !ok { return Err(bad("url", "Debe empezar por rtmp:// o rtmps:// (sin espacios)")); }
+        dests.push(super::stream::Dest { name, platform: platform.to_string(), url });
+    }
+    let pick = |k: &str, opts: &[&str], def: &str| -> ApiResult<String> {
+        match o.get(k) { None | Some(Value::Null) => Ok(def.into()), Some(x) => x.as_str().filter(|v| opts.contains(v)).map(String::from).ok_or_else(|| bad(k, "Opción no válida")) }
+    };
+    let format = pick("format", &["landscape", "portrait"], "landscape")?;
+    let quality = pick("quality", &["720p", "1080p"], "720p")?;
+    let overlay = match o.get("overlay") { None | Some(Value::Null) => super::stream::default_overlay(), Some(v) => overlay_prefs(v)? };
+    if super::media::ffmpeg(&s.data_dir).await.is_none() { return Err(ApiError::new(409, "FFmpeg no está disponible en este equipo: no se puede transmitir")); }
+    let st = super::stream::Streams::start(&s, &mid, super::stream::Config { destinations: dests, format, quality, overlay, camera_id });
+    Ok(Json(json!({ "stream": st })))
+}
+
+async fn stop_stream(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    organiser(&s, &headers, &mid)?;
+    Ok(Json(json!({ "stream": super::stream::Streams::stop(&s, &mid) })))
+}
+
+async fn stream_overlay_settings(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, b: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    organiser(&s, &headers, &mid)?;
+    let prefs = overlay_prefs(&super::body(&b)?)?;
+    Ok(Json(json!({ "stream": super::stream::Streams::set_overlay_prefs(&s, &mid, prefs) })))
+}
+
+/// Scoreboard overlay image (transparent PNG drawn by the browser), sent by the camera or the studio screen.
+async fn stream_overlay(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Query(q): Query<HashMap<String, String>>, b: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    use base64::Engine;
+    check_mid(&mid)?;
+    principal(&s, &headers, &q, &mid)?;
+    let b = super::body(&b)?;
+    let png = b.get("png").and_then(|x| x.as_str()).filter(|x| x.len() <= 3_900_000).ok_or_else(|| bad("png", "Campo obligatorio"))?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png).map_err(|_| bad("png", "Imagen no válida"))?;
+    if bytes.len() < 8 || bytes[..4] != [0x89, 0x50, 0x4E, 0x47] { return Err(ApiError::new(400, "La imagen del marcador no es un PNG")); }
+    s.streams.set_overlay_image(&mid, bytes);
+    Ok(Json(json!({ "ok": true })))
 }
 
 fn check_mid(mid: &str) -> ApiResult<()> {
@@ -210,8 +303,9 @@ pub fn lan_addresses() -> Vec<String> {
         .collect()
 }
 
-async fn network() -> Json<Value> {
-    Json(json!({ "addresses": lan_addresses(), "publicUrl": std::env::var("PUBLIC_URL").ok() }))
+async fn network(State(s): State<St>) -> Json<Value> {
+    let hp = s.https_port.load(Ordering::Relaxed);
+    Json(json!({ "addresses": lan_addresses(), "publicUrl": std::env::var("PUBLIC_URL").ok(), "httpsPort": if hp == 0 { Value::Null } else { json!(hp) } }))
 }
 
 // ───────────── Joining (no account: the code / QR is the credential) ─────────────
@@ -499,6 +593,7 @@ async fn set_status(State(s): State<St>, headers: HeaderMap, Path(mid): Path<Str
 // ───────────── Realtime channel ─────────────
 async fn ws(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Query(q): Query<HashMap<String, String>>, up: WebSocketUpgrade) -> Response {
     // Authenticate before upgrading; failures are reported in-band like the Node server.
+    let role = q.get("role").cloned().filter(|r| ["scout", "camera", "overlay", "studio"].contains(&r.as_str())).unwrap_or_else(|| "scout".into());
     let auth = (|| -> ApiResult<(Principal, String, String, String)> {
         check_mid(&mid)?;
         let device = q.get("deviceId").filter(|d| is_uuid(d)).cloned().ok_or_else(|| ApiError::new(400, "Solicitud no válida"))?;
@@ -509,7 +604,7 @@ async fn ws(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Qu
     })();
     up.on_upgrade(move |socket| async move {
         match auth {
-            Ok((p, device, label, kind)) => run_socket(s, socket, mid, p, device, label, kind).await,
+            Ok((p, device, label, kind)) => run_socket(s, socket, mid, p, device, label, kind, role).await,
             Err(e) => {
                 let mut socket = socket;
                 let _ = socket.send(Message::Text(json!({ "type": "error", "status": e.status.as_u16(), "message": e.message }).to_string().into())).await;
@@ -519,7 +614,7 @@ async fn ws(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Qu
     })
 }
 
-async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device: String, label: String, kind: String) {
+async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device: String, label: String, kind: String, role: String) {
     let device_id = p.device_id.clone().unwrap_or(device);
     if let Some(uid) = &p.user_id {
         let t = now();
@@ -528,7 +623,7 @@ async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device:
     }
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
-    let conn_id = s.hub.add(&mid, &device_id, &label, &kind, tx.clone());
+    let conn_id = s.hub.add(&mid, &device_id, &label, &kind, &role, tx.clone());
     crate::monitor::global().info("ws", &format!("Conectado: «{label}» ({kind})"));
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
@@ -550,6 +645,13 @@ async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device:
         match msg {
             Message::Text(t) => {
                 if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                    // WebRTC signalling (offer/answer/ICE) between two devices of this match; the server only relays.
+                    if v["type"] == "signal" {
+                        if let Some(to) = v["to"].as_str().filter(|d| is_uuid(d)) {
+                            if t.len() <= 65536 { s.hub.send_to(&mid, to, &json!({ "type": "signal", "from": device_id, "data": v["data"] })); }
+                        }
+                        continue;
+                    }
                     if v["type"] == "hello" {
                         let since = v["since"].as_i64().unwrap_or(0);
                         let ops = { let c = db::lock(&s.db); ops_since(&c, &mid, since) };
@@ -557,6 +659,7 @@ async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device:
                             let _ = tx.send(Message::Text(json!({ "type": "ops", "ops": ops, "initial": true }).to_string().into()));
                         }
                         let _ = tx.send(Message::Text(json!({ "type": "presence", "devices": s.hub.connected(&mid) }).to_string().into()));
+                        let _ = tx.send(Message::Text(json!({ "type": "stream", "stream": s.streams.public(&mid) }).to_string().into()));
                     }
                 }
             }

@@ -8,6 +8,8 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { OP_COLS, toOp, type LiveHub } from '../lib/hub.js';
 import { MATCH_COLS, MATCH_FROM } from './matches.js';
 import { log } from '../lib/activity.js';
+import { runtime } from '../config.js';
+import { DEFAULT_OVERLAY, type StreamManager } from '../lib/stream.js';
 
 const SESSION_HOURS = 24;
 const id = z.string().uuid();
@@ -72,8 +74,8 @@ function rateLimit(key: string, max = 10, windowMs = 10 * 60_000) {
 
 const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export default async function liveRoutes(app: FastifyInstance, opts: { hub: LiveHub }) {
-  const { hub } = opts;
+export default async function liveRoutes(app: FastifyInstance, opts: { hub: LiveHub; streams: StreamManager }) {
+  const { hub, streams } = opts;
 
   /** Who is calling: a joined device (bearer token) or a signed-in user (cookie). */
   async function principal(req: FastifyRequest, matchId: string): Promise<Principal> {
@@ -178,7 +180,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
   app.get('/network', async () => {
     const addrs = Object.values(networkInterfaces()).flat()
       .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a!.address);
-    return { addresses: addrs, publicUrl: process.env.PUBLIC_URL ?? null };
+    return { addresses: addrs, publicUrl: process.env.PUBLIC_URL ?? null, httpsPort: runtime.httpsPort };
   });
 
   // ───── Joining (no account needed: the code/QR is the credential) ─────
@@ -287,6 +289,55 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
   });
 
   /** Mark the match finished / reopen it (desktop). */
+  // ───── Live streaming (Facebook, YouTube, Instagram, TikTok, Twitch, any RTMP server) ─────
+  const overlayPrefs = z.object({
+    show: z.boolean(), position: z.enum(['tl', 'tr', 'bl', 'br']), sets: z.boolean(), serve: z.boolean(), title: z.string().trim().max(60),
+  }).strict();
+  const streamStart = z.object({
+    destinations: z.array(z.object({
+      name: z.string().trim().min(1).max(40),
+      platform: z.enum(['youtube', 'facebook', 'instagram', 'tiktok', 'twitch', 'custom']),
+      url: z.string().trim().max(600).regex(/^rtmps?:\/\/[^\s|\[\]'"]+$/, 'Debe empezar por rtmp:// o rtmps:// (sin espacios)'),
+    }).strict()).min(1).max(4),
+    format: z.enum(['landscape', 'portrait']).default('landscape'),
+    quality: z.enum(['720p', '1080p']).default('720p'),
+    overlay: overlayPrefs.default(DEFAULT_OVERLAY),
+    // Which phone camera goes live (several cameras may be connected).
+    cameraId: id.nullish(),
+  }).strict();
+
+  app.get('/:matchId/stream', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await principal(req, matchId);
+    return { stream: streams.public(matchId) };
+  });
+  app.post('/:matchId/stream/start', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await requireOrganiser(req, matchId);
+    const b = streamStart.parse(req.body);
+    try { return { stream: await streams.start(matchId, b) }; } catch (e) { throw new HttpError((e as { status?: number }).status ?? 500, (e as Error).message); }
+  });
+  app.post('/:matchId/stream/stop', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await requireOrganiser(req, matchId);
+    return { stream: streams.stop(matchId) };
+  });
+  app.put('/:matchId/stream/overlay-settings', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await requireOrganiser(req, matchId);
+    return { stream: streams.setOverlayPrefs(matchId, overlayPrefs.parse(req.body)) };
+  });
+  /** Scoreboard overlay image (transparent PNG drawn by the browser), sent by the camera or the studio screen. */
+  app.put('/:matchId/stream/overlay', { bodyLimit: 4_000_000 }, async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await principal(req, matchId);
+    const { png } = z.object({ png: z.string().max(3_900_000) }).parse(req.body);
+    const buf = Buffer.from(png, 'base64');
+    if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) throw new HttpError(400, 'La imagen del marcador no es un PNG');
+    streams.setOverlayImage(matchId, buf);
+    return { ok: true };
+  });
+
   app.post('/:matchId/status', async (req) => {
     const { matchId } = matchParam.parse(req.params);
     await requireOrganiser(req, matchId);
@@ -301,12 +352,20 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     // (the client's hello) would otherwise be lost while we authenticate.
     const parsedParams = matchParam.safeParse(req.params);
     const matchId = parsedParams.success ? parsedParams.data.matchId : '';
+    let me: { id: string } | null = null;
     const ready = authenticateSocket();
     socket.on('message', async (raw) => {
       const p = await ready;
       if (!p) return;
       try {
         const msg = JSON.parse(String(raw));
+        if (msg.type === 'signal') {
+          // WebRTC signalling (offer/answer/ICE) between two devices of this match; the server only relays.
+          if (me && typeof msg.to === 'string' && /^[0-9a-f-]{36}$/i.test(msg.to) && String(raw).length <= 65536) {
+            hub.sendTo(matchId, msg.to, { type: 'signal', from: me.id, data: msg.data ?? null });
+          }
+          return;
+        }
         if (msg.type === 'hello') {
           const after = Number.isFinite(msg.since) ? Number(msg.since) : 0;
           const { rows } = await app.db.query(
@@ -315,6 +374,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
           );
           socket.send(JSON.stringify({ type: 'ops', ops: rows.map(toOp), initial: true }));
           socket.send(JSON.stringify({ type: 'presence', devices: hub.connected(matchId) }));
+          socket.send(JSON.stringify({ type: 'stream', stream: streams.public(matchId) }));
         }
       } catch (e) {
         req.log.warn({ err: e }, 'bad ws message');
@@ -322,7 +382,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     });
 
     async function authenticateSocket(): Promise<Principal | null> {
-      const q = z.object({ deviceId: id, label: z.string().max(40).default('Device'), kind: kind.default('desktop') }).safeParse(req.query);
+      const q = z.object({ deviceId: id, label: z.string().max(40).default('Device'), kind: kind.default('desktop'), role: z.enum(['scout', 'camera', 'overlay', 'studio']).default('scout') }).safeParse(req.query);
       let p: Principal;
       try {
         if (!q.success || !matchId) throw new HttpError(400, 'Solicitud no válida');
@@ -332,7 +392,8 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
         socket.close(4001, 'unauthorized');
         return null;
       }
-      const device = { id: p.deviceId ?? q.data.deviceId, label: q.data.label, kind: q.data.kind };
+      const device = { id: p.deviceId ?? q.data.deviceId, label: q.data.label, kind: q.data.kind, role: q.data.role };
+      me = device;
       if (p.userId) {
         await app.db.query(
           `INSERT INTO match_devices(match_id, device_id, label, kind, user_id) VALUES ($1,$2,$3,$4,$5)

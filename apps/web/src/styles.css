@@ -979,3 +979,62 @@ a.ritem.ritem-main { padding: 8px 10px; }
   .rp-sheet:last-of-type { break-after: auto; page-break-after: auto; }
   .rp-sheet + .rp-sheet { margin-top: 0; }
 }
+
+/* ───────── Phone camera page (full screen, landscape) ───────── */
+.cam { position: fixed; inset: 0; background: #000; color: #fff; overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+  background: linear-gradient(rgba(0,0,0,0.6), transparent); z-index: 2; }
+.cam-score { font: 700 16px var(--font-display); font-variant-numeric: tabular-nums; }
+.cam-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; z-index: 1;
+  background: radial-gradient(120% 90% at 50% 0%, #1b2a4a 0%, #05070d 70%); }
+.cam-center p { color: rgba(255,255,255,0.75); max-width: 420px; margin: 0; }
+.cam-center .register-btn { max-width: 360px; }
+.cam-opts { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.cam-opts label { display: inline-flex; gap: 6px; align-items: center; }
+.cam-hint { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.7); padding: 12px 16px; border-radius: 14px; font-weight: 600; z-index: 2; text-align: center; }
+.cam-bottom { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+  padding: 12px calc(16px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); background: linear-gradient(transparent, rgba(0,0,0,0.65)); z-index: 2; }
+.cam-small { justify-self: start; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: rgba(255,255,255,0.18); color: #fff; font: 600 15px var(--font); }
+.cam-small:disabled { opacity: 0.4; }
+.cam-rec { width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff; background: transparent; display: grid; place-items: center; cursor: pointer; }
+.cam-rec span { width: 58px; height: 58px; border-radius: 50%; background: #ff3b30; transition: all var(--dur-2) var(--ease); }
+.cam-rec.on span { width: 30px; height: 30px; border-radius: 8px; }
+.cam-stat { justify-self: end; text-align: right; font-size: 13px; color: rgba(255,255,255,0.85); }
+.cam-err { position: absolute; left: 12px; right: 12px; bottom: 110px; background: rgba(255,59,48,0.9); padding: 10px 14px; border-radius: 12px; z-index: 3; font-size: 14px; }
+
+/* ───────── Studio (match centre): cameras + live streaming ───────── */
+.studio-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 16px; text-align: center; color: var(--text-dim); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+.studio-empty b { color: var(--text); }
+.studio-add { display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: start; padding: 14px; border-radius: var(--radius); background: var(--bg-elev-2); }
+.studio-add .qr-box { width: 220px; }
+.studio-add .alert, .studio-add > .faint { grid-column: 1 / -1; }
+@media (max-width: 720px) { .studio-add { grid-template-columns: 1fr; } .studio-add .qr-box { margin: 0 auto; } }
+.studio-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.studio-cams { display: grid; gap: 12px; }
+.studio-cams.n2 { grid-template-columns: 1fr 1fr; }
+.studio-cams.n3 { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 900px) { .studio-cams.n2, .studio-cams.n3 { grid-template-columns: 1fr; } }
+.cam-tile { display: flex; flex-direction: column; gap: 6px; }
+.cam-tile-video { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius); overflow: hidden; }
+.cam-tile.on-air .cam-tile-video { box-shadow: 0 0 0 3px var(--danger); }
+.cam-tile-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.cam-tile-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.cam-tile-wait { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255,255,255,0.75); font-size: 14px; padding: 12px; text-align: center; }
+.cam-tile-badges { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
+.cam-tile-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.studio-stream { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+.studio-stream-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.stream-status { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.studio-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 900px) { .studio-cols { grid-template-columns: 1fr; } }
+.dest { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); background: var(--bg-elev-2); }
+.dest-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dest-row > .input { flex: 1 1 160px; min-width: 0; }
+.studio-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.score-preview { background: repeating-conic-gradient(#2a3346 0% 25%, #1f2737 0% 50%) 50% / 20px 20px; border-radius: var(--radius-sm); overflow: hidden; }
+.score-preview canvas { width: 100%; height: auto; display: block; }
+.score-preview.portrait { max-width: 200px; }
+.studio-more summary { cursor: pointer; font-weight: 600; color: var(--accent-text); font-size: 14px; padding: 4px 0; }
+.studio-more[open] summary { margin-bottom: 8px; }

@@ -7,6 +7,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { log } from '../lib/activity.js';
 import { enqueue, exportCompilation, ffmpegVersion, probe, remuxRecording } from '../lib/media.js';
 import { MATCH_COLS, MATCH_FROM } from './matches.js';
+import type { StreamManager } from '../lib/stream.js';
 
 const id = z.string().uuid();
 const idParam = z.object({ id });
@@ -39,7 +40,7 @@ const timingSchema = z.object({
   defaultPostRollMs: z.number().int().min(0).max(30_000).optional(),
 }).strict();
 
-export default async function videoRoutes(app: FastifyInstance, opts: { dataDir: string }) {
+export default async function videoRoutes(app: FastifyInstance, opts: { dataDir: string; streams?: StreamManager }) {
   const videoDir = path.join(opts.dataDir, 'videos');
   const exportDir = path.join(opts.dataDir, 'exports');
   await fs.mkdir(videoDir, { recursive: true });
@@ -76,6 +77,18 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
     if (write && !w.canWrite) throw new HttpError(403, 'Tu rol no permite editar');
     return w;
   };
+  /**
+   * Staff editor, or a phone joined to the match acting as its camera: a device may only create and upload
+   * live recordings of its own match (checked by the caller against the video).
+   */
+  const recorder = async (req: FastifyRequest) => {
+    const w = await who(req);
+    if (w.userId && !w.canWrite) throw new HttpError(403, 'Tu rol no permite editar');
+    return w;
+  };
+  const deviceRecordingOnly = (w: Who, v: { source: string }) => {
+    if (!w.userId && v.source !== 'recording') throw new HttpError(403, 'Este dispositivo solo puede subir su grabación');
+  };
   const canSeeMatch = (w: Who, matchId: string | null) => !w.deviceMatchId || w.deviceMatchId === matchId;
 
   async function video(w: Who, videoId: string) {
@@ -107,12 +120,15 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
   });
 
   app.post('/videos', async (req, reply) => {
-    const w = await staff(req, true);
+    const w = await recorder(req);
     const b = z.object({
       matchId: id, label: z.string().trim().min(1).max(80).default('Video principal'),
       source: z.enum(['upload', 'recording', 'url']), fileName: z.string().trim().min(1).max(255).optional(),
       mime: z.string().max(100).optional(), url: z.string().url().max(2000).optional(), originMs: z.number().int().positive().optional(),
+      // Phone camera: this recording part is also streamed live (when a stream is armed for the match).
+      stream: z.boolean().optional(), hasAudio: z.boolean().optional(),
     }).parse(req.body);
+    if (!w.userId && (b.source !== 'recording' || b.matchId !== w.deviceMatchId)) throw new HttpError(403, 'Este dispositivo solo puede grabar su partido');
     await assertMatch(w.orgId, b.matchId);
     if (b.source === 'url' && !b.url) throw new HttpError(400, 'Falta la dirección del video');
     const { rows } = await app.db.query(
@@ -126,15 +142,17 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
       await app.db.query('UPDATE videos SET storage_key=$2 WHERE id=$1', [vid, `${vid}.bin`]);
     }
     log('info', 'video', `Video añadido: «${b.label}» (${b.source})`);
-    return reply.status(201).send({ video: await video(w, vid) });
+    const streaming = b.stream && b.source === 'recording' ? (await opts.streams?.attach(b.matchId, vid, { mime: b.mime ?? 'video/webm', hasAudio: b.hasAudio ?? true })) ?? false : false;
+    return reply.status(201).send({ video: await video(w, vid), streaming });
   });
 
   /** Resumable chunked upload: each chunk says where it starts; a mismatch returns the size to resume from. */
   app.put('/videos/:id/content', async (req) => {
-    const w = await staff(req, true);
+    const w = await recorder(req);
     const { id: vid } = idParam.parse(req.params);
     const { offset } = z.object({ offset: z.coerce.number().int().min(0) }).parse(req.query);
     const v = await video(w, vid);
+    deviceRecordingOnly(w, v);
     if (v.source === 'url') throw new HttpError(400, 'Este video es una dirección externa');
     if (v.status !== 'uploading') throw new HttpError(409, 'El video ya está cerrado');
     const body = req.body as Buffer;
@@ -143,16 +161,19 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
     const size = (await fs.stat(file)).size;
     if (offset !== size) throw new HttpError(409, 'Posición de bloque incorrecta', { sizeBytes: size });
     await fs.appendFile(file, body);
+    opts.streams?.feed(vid, body);
     const sizeBytes = size + body.length;
     await app.db.query('UPDATE videos SET size_bytes=$2 WHERE id=$1', [vid, sizeBytes]);
     return { sizeBytes };
   });
 
   app.post('/videos/:id/finalize', async (req) => {
-    const w = await staff(req, true);
+    const w = await recorder(req);
     const { id: vid } = idParam.parse(req.params);
     const b = z.object({ durationMs: z.number().int().min(0).optional() }).parse(req.body ?? {});
     const v = await video(w, vid);
+    deviceRecordingOnly(w, v);
+    opts.streams?.videoEnded(vid);
     if (v.source === 'url') return { video: v };
     const file = fileOf(vid);
     if ((await fs.stat(file)).size === 0) throw new HttpError(400, 'El video está vacío');
@@ -169,13 +190,14 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
   });
 
   app.patch('/videos/:id', async (req) => {
-    const w = await staff(req, true);
+    const w = await recorder(req);
     const { id: vid } = idParam.parse(req.params);
     const b = z.object({
       label: z.string().trim().min(1).max(80).optional(), originMs: z.number().int().positive().nullable().optional(),
       offsetMs: z.number().int().min(-3_600_000).max(3_600_000).optional(), durationMs: z.number().int().min(0).optional(),
     }).parse(req.body);
-    await video(w, vid);
+    deviceRecordingOnly(w, await video(w, vid));
+    if (!w.userId) { b.label = undefined; b.offsetMs = undefined; } // a camera only sets its own start time
     await app.db.query(
       `UPDATE videos SET label=COALESCE($2,label), offset_ms=COALESCE($3,offset_ms), duration_ms=COALESCE($4,duration_ms),
          origin_ms = CASE WHEN $5 THEN $6::bigint ELSE origin_ms END WHERE id=$1`,

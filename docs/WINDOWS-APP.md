@@ -18,7 +18,9 @@ Solo depende de DLL que trae Windows 10/11 (kernel32, user32, ws2_32, ole32, iph
 ## Al abrirlo
 1. Crea/abre `%LOCALAPPDATA%\BorregosPerformance\` (base de datos `borregos.db`, `logs\`, `brand\`, clave de sesión).
 2. Migra la base de datos si hace falta.
-3. Arranca el servidor local (puerto 4317; si está ocupado, otro libre) y comprueba que responde.
+3. Arranca el servidor local (puerto 4317; si está ocupado, otro libre) y comprueba que responde. También abre
+   HTTPS en el puerto 4318 (certificado propio en `<datos>/tls`) para las cámaras de celular; ver
+   [`CAMERAS-STREAMING.md`](CAMERAS-STREAMING.md).
 4. Abre la ventana. En el primer arranque, **Windows Firewall** preguntará si permite la conexión:
    acepta en **redes privadas** para que el móvil y el iPad puedan conectarse.
 

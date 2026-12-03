@@ -8,6 +8,7 @@
 mod db;
 mod monitor;
 mod server;
+mod tls;
 
 use std::{
     net::SocketAddr,
@@ -18,16 +19,19 @@ use std::{
 use tokio::sync::oneshot;
 
 const PREFERRED_PORT: u16 = 4317;
+/// HTTPS port for phone cameras (secure page required by the browsers).
+const PREFERRED_HTTPS_PORT: u16 = 4318;
 
-struct Args { headless: bool, port: Option<u16>, data_dir: Option<PathBuf>, open: Option<String> }
+struct Args { headless: bool, port: Option<u16>, https_port: Option<u16>, data_dir: Option<PathBuf>, open: Option<String> }
 
 fn parse_args() -> Args {
-    let mut a = Args { headless: !cfg!(feature = "gui"), port: None, data_dir: None, open: None };
+    let mut a = Args { headless: !cfg!(feature = "gui"), port: None, https_port: None, data_dir: None, open: None };
     let mut it = std::env::args().skip(1);
     while let Some(x) = it.next() {
         match x.as_str() {
             "--headless" => a.headless = true,
             "--port" => a.port = it.next().and_then(|p| p.parse().ok()),
+            "--https-port" => a.https_port = it.next().and_then(|p| p.parse().ok()),
             "--data-dir" => a.data_dir = it.next().map(PathBuf::from),
             // Open the window on a given in-app page, e.g. `--open /matches`.
             "--open" => a.open = it.next().filter(|p| p.starts_with('/')),
@@ -84,6 +88,7 @@ struct Running {
     state: server::St,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
     server_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    https: Option<axum_server::Handle>,
 }
 
 impl Running {
@@ -93,6 +98,7 @@ impl Running {
         mon.info("app", "Cerrando Borregos Performance");
         self.state.hub.close_all();
         if let Some(tx) = self.shutdown.lock().unwrap().take() { let _ = tx.send(()); }
+        if let Some(h) = &self.https { h.graceful_shutdown(Some(Duration::from_secs(1))); }
         if let Some(task) = self.server_task.lock().unwrap().take() {
             let _ = rt.block_on(async { tokio::time::timeout(Duration::from_secs(3), task).await });
         }
@@ -122,8 +128,8 @@ fn start(args: &Args, rt: &tokio::runtime::Runtime, gui: bool) -> (Arc<Running>,
     let secret = load_or_create_secret(&dir).unwrap_or_else(|e| fatal("Borregos Performance", &format!("No se pudo guardar la configuración:\n{e}")));
 
     let state = Arc::new(server::AppState {
-        db: Arc::new(Mutex::new(conn)), jwt_secret: secret, hub: Default::default(),
-        data_dir: dir.clone(), db_path, port: AtomicU16::new(0), gui,
+        db: Arc::new(Mutex::new(conn)), jwt_secret: secret, hub: Default::default(), streams: Default::default(),
+        data_dir: dir.clone(), db_path, port: AtomicU16::new(0), https_port: AtomicU16::new(0), gui,
     });
 
     // Bind on all interfaces so phones/iPads on the venue Wi-Fi can connect; fall back to any free port.
@@ -159,7 +165,29 @@ fn start(args: &Args, rt: &tokio::runtime::Runtime, gui: bool) -> (Arc<Running>,
     if !healthy { fatal("Borregos Performance", "El servidor local no respondió al iniciar."); }
     mon.info("http", &format!("Servidor local activo en el puerto {port}"));
 
-    (Arc::new(Running { state, shutdown: Mutex::new(Some(tx)), server_task: Mutex::new(Some(task)) }), port)
+    // HTTPS listener for phone cameras (self-signed certificate). Optional: without it everything else works.
+    let https = rt.block_on(async {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (cert, key) = match tls::load_or_create(&dir) { Ok(x) => x, Err(e) => { mon.warn("https", &format!("Sin HTTPS: {e}")); return None; } };
+        let config = match axum_server::tls_rustls::RustlsConfig::from_pem(cert.into_bytes(), key.into_bytes()).await {
+            Ok(c) => c, Err(e) => { mon.warn("https", &format!("Sin HTTPS: {e}")); return None; }
+        };
+        let wanted = args.https_port.unwrap_or(PREFERRED_HTTPS_PORT);
+        let l = std::net::TcpListener::bind(("0.0.0.0", wanted)).or_else(|_| std::net::TcpListener::bind(("0.0.0.0", 0)));
+        let l = match l { Ok(l) => l, Err(e) => { mon.warn("https", &format!("Sin HTTPS: {e}")); return None; } };
+        let _ = l.set_nonblocking(true);
+        let hport = l.local_addr().map(|a| a.port()).unwrap_or(0);
+        let handle = axum_server::Handle::new();
+        let app = server::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let h2 = handle.clone();
+        let srv = axum_server::from_tcp_rustls(l, config);
+        tokio::spawn(async move { let _ = srv.handle(h2).serve(app).await; });
+        state.https_port.store(hport, std::sync::atomic::Ordering::Relaxed);
+        mon.info("https", &format!("HTTPS (cámaras en el celular) en el puerto {hport}"));
+        Some(handle)
+    });
+
+    (Arc::new(Running { state, shutdown: Mutex::new(Some(tx)), server_task: Mutex::new(Some(task)), https }), port)
 }
 
 fn main() {
