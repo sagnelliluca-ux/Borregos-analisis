@@ -6,31 +6,33 @@ Con **una computadora y dos celulares** se puede grabar, analizar y transmitir e
 |---|---|---|
 | Computadora (app Borregos Performance) | Centro de partido: vista previa de las cámaras, grabación, transmisión con marcador | — |
 | Celular 1 · **cámara** | Graba la cancha (en tripié, horizontal) | QR de cámara (https) |
-| Celular 2 · **controlador** | Scouting en vivo, como siempre | QR de dispositivos (http) |
+| Celular 2 · **controlador** | Scouting en vivo, como siempre | QR de controlador (http) |
 
 No hay que instalar nada en los celulares: son páginas web. Todos deben estar en la **misma red Wi-Fi**
 que la computadora (sirve el hotspot del celular, un router portátil o la Wi-Fi del gimnasio).
 
 ## Todo es opcional: se elige al preparar cada set
 
-En **Alineación inicial** (la misma pantalla de la rotación), la sección **Video del partido (opcional)**:
+Al preparar cada set, en el panel lateral **Preparar set** del Centro de partido, paso 2 **Video del partido (opcional)**:
 
 - **Sin video**: solo scouting (opción por defecto).
 - **Celular**: cámara inalámbrica por Wi-Fi (QR), descrita abajo.
 - **Cámara del computador**: webcam, cámara USB o cámara profesional con una **capturadora HDMI → USB**
-  conectada al computador. Se activa en el panel *Cámaras y transmisión*, se elige el dispositivo y la
+  conectada al computador. Se activa en el panel *Cámara*, se elige el dispositivo y la
   calidad (720p/1080p) y graba para el análisis igual que el celular.
 - **Transmitir en vivo**: interruptor aparte (necesita una de las dos cámaras). Apagado, el video solo se graba.
 
-Al elegir **Celular**, el QR aparece de inmediato debajo, así se conecta el celular antes de confirmar el set.
+Al elegir **Celular**, el QR de cámara aparece de inmediato debajo, así se conecta el celular antes de confirmar el set.
 La elección viaja con el inicio del set a todos los dispositivos y el siguiente set la propone igual. Si
-durante el set falla una cámara, en el panel se puede cambiar de fuente o activar la transmisión desde ese
-computador sin esperar al próximo set.
+durante el set falla una cámara, en el panel *Cámara* se puede cambiar de fuente (Celular · Computador · Sin video) o
+pulsar **Transmitir…** desde ese computador sin esperar al próximo set. Sin video, el panel queda reducido a una
+línea con **+ Agregar cámara**.
 
 ## Paso a paso (celular)
 
-1. En la computadora abre el partido → **Centro de partido** → panel **Cámaras y transmisión** →
-   **Agregar cámara**. Aparece un QR.
+1. En la computadora abre el partido → **Centro de partido** → panel lateral **Dispositivos** →
+   **Cámara (video)**. Aparece el QR de cámara (entre sets también aparece en *Preparar set → Video del partido →
+   Celular*). En pantalla hay un solo QR a la vez: arriba eliges si el dispositivo será controlador o cámara.
 2. Con el celular que va a grabar, escanea ese QR con la cámara del teléfono.
 3. La primera vez el navegador avisa **«La conexión no es privada»**. Es el certificado propio de tu
    computadora (los celulares solo permiten usar la cámara en páginas seguras y una red local no tiene
@@ -42,7 +44,7 @@ computador sin esperar al próximo set.
 5. **Grabar**: desde el celular (botón rojo) o desde la computadora (**● Grabar** bajo la vista previa). La
    grabación se sube mientras se graba y queda **sincronizada automáticamente con el scouting** (cada acción
    abre el video en su momento), igual que con la cámara de la computadora.
-6. El celular controlador se conecta como siempre con el QR de **Dispositivos**.
+6. El celular controlador se conecta con **Dispositivos → Controlador (scouting)**.
 
 Se pueden conectar varias cámaras (por ejemplo, una detrás de la cancha y otra lateral). Al transmitir se
 elige cuál va **al aire** (un celular o la cámara del computador); todas pueden grabar a la vez.
@@ -59,7 +61,7 @@ elige cuál va **al aire** (un celular o la cámara del computador); todas puede
 
 ## Transmitir a Facebook, YouTube, Instagram, TikTok, Twitch…
 
-En **Transmitir en vivo**:
+Con **Transmitir en vivo** activado al preparar el set (o el botón **Transmitir…** bajo el video):
 
 1. **+ YouTube / Facebook / Instagram / TikTok / Twitch / Otro (RTMP)** y pega la **clave de
    transmisión** (y la URL del servidor cuando la plataforma la da):
