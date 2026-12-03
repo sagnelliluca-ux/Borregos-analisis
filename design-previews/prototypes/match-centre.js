@@ -121,7 +121,126 @@ ${panel(`Cámara ${mark(2)}`, camera(), seg(['Celular', 'Computador']))}
   },
 };
 
+// ───────── Option C, chosen by the user: responsive versions and the other states ─────────
+const qr = (px = 168) => {
+  const n = 25, c = px / n; let x = 987654, r = '';
+  const inF = (i, j) => (i < 8 && j < 8) || (i < 8 && j > n - 9) || (i > n - 9 && j < 8);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { x = (x * 48271) % 2147483647; if (!inF(i, j) && x % 3 === 0) r += `<rect x="${j * c}" y="${i * c}" width="${c}" height="${c}"/>`; }
+  const f = (i, j) => `<rect x="${(j + 0.5) * c}" y="${(i + 0.5) * c}" width="${6 * c}" height="${6 * c}" fill="none" stroke="#111" stroke-width="${c}"/><rect x="${(j + 2) * c}" y="${(i + 2) * c}" width="${3 * c}" height="${3 * c}"/>`;
+  return `<div class="qr-box" style="max-width:${px + 24}px"><svg viewBox="0 0 ${px} ${px}" fill="#111">${r}${f(0, 0)}${f(0, n - 7)}${f(n - 7, 0)}</svg></div>`;
+};
+const sw = (on) => `<span class="switch"><input type="checkbox" ${on ? 'checked' : ''}/><span></span></span>`;
+const sideTabs = (on, fold = true) => `<div class="pc-side-head">${seg(["Rallies", "Dispositivos", "Cambio", "Avisos 4"], on)}${fold ? `<button class="btn btn-sm btn-ghost" title="Plegar">⟩</button>` : ""}</div>`;
+const scoreBlock = () => `<div class="panel pc-score">${scoreBar().replace('class="panel pscore"', 'class="pscore inner"')}
+  <div class="pc-server">${serverCard}</div>
+  <div class="pc-rots ptwo">${rotPanel(H, rotH, 2, true)}${rotPanel(A, rotA, 3, false)}</div></div>`;
+const statsPanel = (n) => panel(`Estadísticas${n ? ' ' + mark(n) : ''}`, `<div class="pa-stats"><div>${comparativa}</div><div>${chart}</div></div>${statsTable(H)}`, `<span class="faint" style="font-size:13px">Por jugador</span>${seg(['MTY', 'AGU'])}${seg(['Partido', 'Set 1', 'Set 2'], 0)}`);
+const devicesPane = `<div class="pdev">
+  <div class="faint" style="font-size:13px;font-weight:600">¿Qué vas a conectar?</div>
+  ${seg(['Controlador (scouting)', 'Cámara (video)'])}
+  ${qr(150)}
+  <div style="text-align:center"><div class="faint" style="font-size:13px">o entra a <b class="num">192.168.1.20:4000/join</b> con el código</div><div class="pcode num">225528</div></div>
+  <div class="faint" style="font-size:12px;text-align:center">El mismo QR sirve para los dos: arriba eliges qué será el dispositivo.</div>
+  <div><div class="lb-q-title" style="margin:6px 0 2px">Conectados (2)</div>
+    <div class="device-row"><span class="team-dot" style="background:var(--success);width:8px;height:8px"></span><b>iPad de Analista</b><span class="spacer"></span><span class="faint">Controlador</span></div>
+    <div class="device-row"><span class="team-dot" style="background:var(--success);width:8px;height:8px"></span><b>Celular 1</b><span class="spacer"></span><span class="faint">Cámara · 720p</span></div></div>
+  <button class="btn btn-sm btn-ghost" style="color:var(--danger);align-self:center">Cerrar sesión compartida</button></div>`;
+const court = () => {
+  const P = [[55, 92, 5, 'Rodrigues', 'O'], [150, 92, 3, 'Alvarado', 'C1'], [245, 92, 11, 'Miranda', 'R1'], [55, 215, 7, 'Ayala', 'R2'], [150, 215, 17, 'Sagnelli', 'C2'], [245, 215, 9, 'Bernal', 'COL']];
+  const ln = (a, b, col) => `<line x1="${P[a][0]}" y1="${P[a][1]}" x2="${P[b][0]}" y2="${P[b][1]}" stroke="${col}" stroke-width="3"/>`;
+  return `<svg viewBox="0 0 300 290" style="width:100%;border-radius:14px;background:var(--court)"><rect x="12" y="22" width="276" height="256" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="2"/><line x1="12" y1="22" x2="288" y2="22" stroke="#fff" stroke-width="5"/><text x="150" y="15" fill="#fff" font-size="10" font-weight="700" text-anchor="middle" letter-spacing="2">RED</text><line x1="12" y1="140" x2="288" y2="140" stroke="rgba(255,255,255,.4)"/>
+  ${ln(0, 5, '#f5b301')}${ln(2, 3, '#22c55e')}${ln(1, 4, '#f97316')}
+  ${P.map(([x, y, n, who, r]) => `<circle cx="${x}" cy="${y}" r="25" fill="#2563eb" stroke="${r === 'COL' || r === 'O' ? '#f5b301' : r[0] === 'R' ? '#22c55e' : '#f97316'}" stroke-width="3"/><text x="${x}" y="${y + 7}" fill="#fff" font-size="21" font-weight="800" text-anchor="middle">${n}</text><text x="${x}" y="${y + 41}" fill="#fff" font-size="11" text-anchor="middle">${who}</text>`).join('')}</svg>
+  <div class="lb-legend"><span><i style="background:#f5b301"></i>Colocador-Opuesto</span><span><i style="background:#22c55e"></i>Receptores</span><span><i style="background:#f97316"></i>Centrales</span></div>`;
+};
+const lineupBuilder = `<div class="lb-grid"><div class="lb-court">${court()}</div><div class="lb-side">
+  <div class="lb-q"><div class="lb-q-title">1 · ¿Quién es el colocador?</div><div class="lb-field on"><span class="lb-field-v">#9 Bernal</span></div></div>
+  <div class="lb-q"><div class="lb-q-title">2 · ¿En qué posición empieza el colocador?</div><div class="lb-slots">${['P4', 'P3', 'P2', 'P5', 'P6', 'P1'].map((p) => `<button class="lb-slot-btn ${p === 'P1' ? 'on' : ''}">${p}</button>`).join('')}</div></div>
+  <div class="lb-q"><div class="lb-q-title">3 · ¿En qué diagonal van los receptores?</div><div class="lb-pairs"><button class="lb-pair on"><b>Receptores P2-P5</b><span>Centrales P3-P6</span></button><button class="lb-pair"><b>Receptores P3-P6</b><span>Centrales P2-P5</span></button></div></div>
+  <div class="lb-q"><div class="lb-q-title">4 · Asigna opuesto, receptores, centrales y líberos</div><div class="lb-fields">${[['Opuesto · P4', '#5 Rodrigues'], ['Receptor 1 · P2', '#11 Miranda'], ['Receptor 2 · P5', '#7 Ayala'], ['Central 1 · P3', '#3 Alvarado'], ['Central 2 · P6', '#17 Sagnelli'], ['Líberos (máx. 2)', '#16']].map(([k, v]) => `<div class="lb-field"><span class="lb-field-k">${k}</span><span class="lb-field-v">${v}</span></div>`).join('')}</div></div>
+  <div class="alert" style="background:color-mix(in srgb,var(--success) 12%,transparent);color:var(--success);padding:10px 12px;border-radius:12px;font-size:14px">Alineación válida: 6 titulares, diagonales correctas.</div>
+</div></div>`;
+const prepSide = `<div class="pprep">
+  <div class="pprep-h"><b>Preparar set 3</b><span class="faint" style="font-size:13px">4 pasos</span></div>
+  <div class="pstep"><div class="lb-q-title">1 · Alineaciones</div>
+    <div class="pteam on">${teamAbbr(H, 24)}<b>Borregos Monterrey</b><span class="spacer"></span><span style="color:var(--success);font-weight:600;font-size:13px">Lista ✓</span></div>
+    <div class="pteam">${teamAbbr(A, 24)}<b>Águilas Blancas</b><span class="spacer"></span><span style="color:var(--warning);font-weight:600;font-size:13px">Incompleta</span></div></div>
+  <div class="pstep"><div class="lb-q-title">2 · Video del partido (opcional)</div>
+    <div class="pchoices">${[['Sin video', 'Solo scouting'], ['Celular', 'Cámara por Wi-Fi (QR)'], ['Cámara del computador', 'Webcam USB o capturadora HDMI']].map(([b, s], i) => `<button class="media-choice ${i === 1 ? 'on' : ''}"><b>${b}</b><span>${s}</span></button>`).join('')}</div>
+    <div class="prow"><span>Transmitir en vivo<br><span class="faint" style="font-size:12px">YouTube, Facebook… (se configura en «Transmitir…»)</span></span>${sw(false)}</div></div>
+  <div class="pstep"><div class="lb-q-title">3 · Direcciones en el controlador</div>
+    <div class="prow"><span>Dirección del saque</span>${sw(true)}</div><div class="prow"><span>Dirección del remate</span>${sw(false)}</div></div>
+  <div class="pstep"><div class="lb-q-title">4 · ¿Quién saca primero?</div><div class="lb-pairs"><button class="lb-pair on" style="min-height:48px"><b style="color:var(--text)">MTY saca</b></button><button class="lb-pair" style="min-height:48px"><b style="color:var(--text)">AGU saca</b></button></div></div>
+  <button class="btn btn-primary" style="width:100%;min-height:52px;font-size:16px" disabled>Confirmar e iniciar set 3</button>
+  <div class="faint" style="font-size:12px;text-align:center">Falta: AGU · elegir al colocador</div></div>`;
+
+Object.assign(OPTIONS, {
+  D: {
+    title: 'P04 · Opción C en iPad (1180 px, horizontal)',
+    body: () => `
+${pageHead('<div class="pactions"><span class="sync-badge sync-connected">Conectado</span><button class="btn btn-sm">Reporte</button><button class="btn btn-sm btn-tinted">Abrir controlador</button></div>')}
+<div class="pmark-anchor">${mark(1)}</div>${scoreBlock()}
+<div class="pd-row">${panel(`Cámara ${mark(2)}`, camera(), seg(['Celular', 'Computador']))}
+<aside class="pc-side static">${mark(3)}${sideTabs(0, false)}<div class="pfeed">${feed()}</div></aside></div>
+<div style="margin-top:16px">${statsPanel(4)}</div>
+<div class="plegend"><b>Opción C adaptada al iPad</b>
+<span>${mark(1)} Igual que en la computadora: marcador, sacador y las dos rotaciones juntos arriba.</span>
+<span>${mark(2)} ${mark(3)} No hay ancho para un panel a toda la altura: el <b>panel lateral se pone al lado de la cámara</b> (mismo selector Rallies · Dispositivos · Cambio · Avisos).</span>
+<span>${mark(4)} Estadísticas a todo el ancho; la tabla cabe completa.</span>
+<span>iPad vertical (820 px): el panel pasa debajo de la cámara.</span></div>`,
+  },
+  E: {
+    title: 'P05 · Opción C en celular (390 px)',
+    phone: true,
+    body: () => `
+<div class="crumbs">Partidos › Centro de partido</div><h1 class="large-title" style="font-size:22px;margin:2px 0">MTY <span class="faint">–</span> AGU</h1><p class="subtitle" style="font-size:13px;margin:0 0 10px">Conferencia Nacional · Arena Borregos</p>
+<div class="pactions" style="margin-bottom:12px"><span class="sync-badge sync-connected">Conectado</span><span class="spacer" style="flex:1"></span><button class="btn btn-sm">Reporte</button><button class="btn btn-sm btn-tinted">Controlador</button></div>
+<div class="pmark-anchor">${mark(1)}</div>
+<div class="panel ph-score">${teamAbbr(H, 32)}<span class="pscore-pts">11</span><div class="pscore-mid"><div class="faint pscore-set">SET 2</div><div class="num" style="font-weight:700;color:var(--text-dim)">1 – 0</div></div><span class="pscore-pts">10</span>${teamAbbr(A, 32)}</div>
+${serverCard}
+<div class="ptwo" style="margin:10px 0 14px">${rotPanel(H, rotH, 2, true)}${rotPanel(A, rotA, 3, false)}</div>
+<div class="ph-tabs">${mark(2)}${seg(['Rallies', 'Video', 'Estadísticas', 'Más ▾'])}</div>
+<div class="panel flush"><div class="panel-body"><div class="pfeed" style="max-height:none">${feed().split('<div class="feed-rally">').slice(0, 4).join('<div class="feed-rally">')}</div></div></div>
+<div class="plegend"><b>Opción C en celular</b>
+<span>${mark(1)} Arriba lo del set: marcador compacto, quién saca y las dos rotaciones (pequeñas, lado a lado).</span>
+<span>${mark(2)} El panel lateral se convierte en una <b>barra fija</b>: Rallies · Video · Estadísticas · Más (Dispositivos, Cambio, Avisos). Se queda arriba al desplazarse.</span></div>`,
+  },
+  F: {
+    title: 'P06 · Opción C · entre sets (preparar el set)',
+    body: () => `
+<div class="pc-wrap"><div class="pc-main">
+${pageHead('<div class="pactions"><span class="sync-badge sync-connected">Conectado</span><button class="btn btn-sm">Reporte</button><button class="btn btn-sm btn-tinted">Abrir controlador</button></div>')}
+<div class="panel pscore" style="margin:0"><div class="pscore-team">${teamAbbr(H, 40)}<div class="pscore-name">Borregos Monterrey</div><span class="pscore-pts" style="font-size:44px;margin-left:auto">0</span></div><div class="pscore-mid"><div class="faint pscore-set">SET 3 · POR EMPEZAR</div><div class="pscore-sets num">2 – 0</div><div class="set-chips"><span>25-20</span><span>25-23</span></div></div><div class="pscore-team away"><span class="pscore-pts" style="font-size:44px;margin-right:auto">0</span><div class="pscore-name">Águilas Blancas</div>${teamAbbr(A, 40)}</div></div>
+${panel(`Alineación inicial · Borregos Monterrey ${mark(1)}`, `<div class="lb-team-tabs" style="margin-bottom:4px"><button class="lb-pair on" style="min-height:44px;flex-direction:row;align-items:center;gap:8px">${teamAbbr(H, 22)}<b style="color:var(--text)">MTY</b><span style="color:var(--success);margin-left:auto">Lista ✓</span></button><button class="lb-pair" style="min-height:44px;flex-direction:row;align-items:center;gap:8px">${teamAbbr(A, 22)}<b style="color:var(--text)">AGU</b><span style="margin-left:auto">Incompleta</span></button></div><div>${seg(['Sistema 5-1', 'Avanzado (libre)', 'Sin alineación'])}</div>${lineupBuilder}`)}
+</div>
+<aside class="pc-side">${mark(2)}${prepSide}</aside></div>
+<div style="margin-top:16px">${statsPanel(3)}</div>
+<div class="plegend"><b>Entre sets (hoy la preparación ocupa pantalla y media, C04)</b>
+<span>${mark(1)} El área principal muestra el <b>constructor de alineación</b> (el mismo de hoy, sin cambios) en lugar de la cámara.</span>
+<span>${mark(2)} El panel lateral se convierte en <b>«Preparar set 3»</b>: alineaciones listas o no, video, direcciones y quién saca, con el botón <b>Confirmar</b> siempre visible. Al confirmar vuelve a Rallies y aparece la cámara.</span>
+<span>${mark(3)} Las estadísticas del partido siguen debajo.</span>
+<span>Mismos controles y mismas reglas que hoy; solo cambia dónde están.</span></div>`,
+  },
+  G: {
+    title: 'P07 · Opción C · sin video y panel «Dispositivos» abierto',
+    body: () => `
+<div class="pc-wrap"><div class="pc-main">
+${pageHead('<div class="pactions"><span class="sync-badge sync-connected">Conectado</span><button class="btn btn-sm">Reporte</button><button class="btn btn-sm btn-tinted">Abrir controlador</button></div>')}
+${scoreBlock()}
+<div class="panel pnovid">${mark(1)}<span class="faint">Sin video en este set (solo scouting).</span><span class="spacer" style="flex:1"></span><button class="btn btn-sm">+ Agregar cámara</button></div>
+${panel(`Resumen del set ${mark(2)}`, `<div class="pa-stats one"><div>${comparativa}</div><div>${chart}</div></div>`, seg(['Partido', 'Set 1', 'Set 2'], 2))}
+</div>
+<aside class="pc-side">${mark(3)}${sideTabs(1)}${devicesPane}</aside></div>
+<div style="margin-top:16px">${panel(`Estadísticas por jugador ${mark(4)}`, statsTable(H), seg(['MTY', 'AGU']))}</div>
+<div class="plegend"><b>Sin cámara + un solo QR</b>
+<span>${mark(1)} Si el set va sin video, la cámara se reduce a una línea con «Agregar cámara» (abre Dispositivos → Cámara).</span>
+<span>${mark(2)} Ese espacio lo usan Comparativa y Evolución.</span>
+<span>${mark(3)} <b>Un solo QR</b> para todo: eliges si el dispositivo es controlador o cámara; abajo la lista de conectados. Se acaban los dos QR a la vez.</span>
+<span>${mark(4)} La tabla por jugador queda a todo el ancho.</span></div>`,
+  },
+});
+
 const o = OPTIONS[OPT];
 document.title = o.title;
 document.getElementById('root').innerHTML = `<div class="ptitle">${o.title}<span>Prototipo — no es la app · contenido real de un partido en curso</span></div>
-<div class="shell proto">${sidebar}<div class="main">${topbar}<div class="page" style="max-width:1760px">${o.body()}</div></div></div>`;
+<div class="shell proto ${o.phone ? 'phone' : ''}">${sidebar}<div class="main">${o.phone ? '' : topbar}<div class="page" style="max-width:1760px">${o.body()}</div></div></div>`;
