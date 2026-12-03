@@ -1038,3 +1038,12 @@ a.ritem.ritem-main { padding: 8px 10px; }
 .score-preview.portrait { max-width: 200px; }
 .studio-more summary { cursor: pointer; font-weight: 600; color: var(--accent-text); font-size: 14px; padding: 4px 0; }
 .studio-more[open] summary { margin-bottom: 8px; }
+.media-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 640px) { .media-choices { grid-template-columns: 1fr; } }
+.media-choice { min-height: 64px; border-radius: 14px; border: 1px solid var(--border); background: var(--bg-elev); color: var(--text); display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 8px 12px; cursor: pointer; text-align: left; font: 500 13px var(--font); }
+.media-choice b { font-size: 15px; }
+.media-choice span { color: var(--text-dim); }
+.media-choice.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; background: var(--accent-tint); }
+@media (min-width: 861px) { .set-start-media { display: grid; grid-template-columns: 1fr; } }
+button.link { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--accent-text); font-weight: 600; }
+.studio-off .panel-head { border-bottom: 0; }

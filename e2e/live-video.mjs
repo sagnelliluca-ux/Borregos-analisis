@@ -28,12 +28,12 @@ const seed = await page.evaluate(async (stamp) => {
   const away = (await post('/teams', { name: 'Águilas', shortName: 'AGU' })).team.id;
   const match = (await post('/matches', { seasonId: season, homeTeamId: home, awayTeamId: away, scheduledAt: new Date().toISOString() })).match.id;
   const dev = crypto.randomUUID();
-  await post(`/live/${match}/ops`, { ops: [{ id: crypto.randomUUID(), deviceId: dev, deviceSeq: 0, createdAt: new Date().toISOString(), payload: { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null } } }] });
+  await post(`/live/${match}/ops`, { ops: [{ id: crypto.randomUUID(), deviceId: dev, deviceSeq: 0, createdAt: new Date().toISOString(), payload: { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, media: { source: 'computer', stream: false } } }] });
   return { match, dev };
 }, Date.now());
 await page.reload();
 await page.goto(`${BASE}/matches/${seed.match}/live`);
-await page.getByText('Usar la cámara de este computador').click(); // inside «Cámaras y transmisión»
+await page.locator('[data-testid="studio"][data-source="computer"]').waitFor(); // chosen at set start
 await page.getByTestId('live-recorder').getByRole('button', { name: 'Activar cámara' }).click();
 await page.getByTestId('rec-start').click();
 await page.getByTestId('rec-time').waitFor();
@@ -75,6 +75,36 @@ if (vt.paused || Math.abs(vt.t - Math.max(0, expected - 1500)) > 700) fail('play
 if (!Number.isFinite(vt.dur)) fail('recording is not seekable (no duration)');
 SHOTS && await page.screenshot({ path: `${SHOTS}/live-02-analysis.png` });
 step('the scouted ace is placed in the recording with no manual sync and plays from its pre-roll');
+
+// ── The computer camera can also go on air: stream turned on during the set, to a local RTMP server ──
+const { spawn, execFileSync } = await import('node:child_process');
+const { mkdtempSync, existsSync } = await import('node:fs');
+const os = await import('node:os');
+const pathm = await import('node:path');
+const recv = pathm.join(mkdtempSync(pathm.join(os.tmpdir(), 'bp-pc-')), 'pc.flv');
+const rtmp = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-listen', '1', '-timeout', '90', '-f', 'flv', '-i', 'rtmp://127.0.0.1:19353/live/pc', '-c', 'copy', recv], { stdio: 'ignore' });
+await page.goto(`${BASE}/matches/${seed.match}/live`);
+await page.locator('[data-testid="studio"][data-source="computer"]').waitFor();
+await page.getByTestId('live-recorder').getByRole('button', { name: 'Activar cámara' }).click();
+await page.getByTestId('rec-start').waitFor();
+await page.getByTestId('enable-stream').click();
+const sc = page.getByTestId('stream-controls');
+await sc.getByTestId('add-dest-custom').click();
+await sc.getByLabel('URL del servidor').fill('rtmp://127.0.0.1:19353/live');
+await sc.getByLabel('Clave de transmisión').fill('pc');
+await sc.getByTestId('stream-start').click();
+await page.locator('[data-testid="stream-status"][data-status="live"]').waitFor({ timeout: 30000 });
+await page.getByTestId('rec-time').waitFor();
+await page.waitForTimeout(6000);
+SHOTS && await page.screenshot({ path: `${SHOTS}/live-03-computer-on-air.png` });
+await sc.getByTestId('stream-stop').click();
+for (let i = 0; i < 30 && rtmp.exitCode === null; i++) await page.waitForTimeout(500);
+rtmp.kill();
+const pr = existsSync(recv) ? JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,width:format=duration', '-of', 'json', recv]).toString()) : {};
+if (!pr.streams?.some((x) => x.codec_name === 'h264' && x.width === 1280) || !(Number(pr.format?.duration) > 4)) fail('computer camera stream ' + JSON.stringify(pr));
+await page.getByTestId('rec-stop').click();
+await page.getByTestId('rec-analyze').waitFor({ timeout: 30000 });
+step(`computer camera on air: stream enabled during the set, ${Number(pr.format.duration).toFixed(1)} s received by the RTMP server, recording kept for analysis`);
 
 await browser.close();
 if (errors.length) { console.error('FAILED:\n' + errors.join('\n')); process.exit(1); }

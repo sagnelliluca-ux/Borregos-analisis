@@ -36,7 +36,7 @@ const extras = z.object({
   attack: servePath.nullish(),
 }).strict();
 const payload = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('set.start'), firstServe: side, lineups: z.object({ H: lineup, A: lineup }), track: z.object({ serve: z.boolean(), attack: z.boolean() }).strict().nullish() }),
+  z.object({ type: z.literal('set.start'), firstServe: side, lineups: z.object({ H: lineup, A: lineup }), track: z.object({ serve: z.boolean(), attack: z.boolean() }).strict().nullish(), media: z.object({ source: z.enum(['none', 'phone', 'computer']), stream: z.boolean() }).strict().nullish() }),
   z.object({ type: z.literal('action'), side, playerId: pid.nullable(), skill: z.string().max(32), evaluation: z.string().max(32), extras: extras.optional() }),
   z.object({ type: z.literal('point'), side, reason: z.string().max(60).optional() }),
   z.object({ type: z.literal('substitution'), side, outId: pid, inId: pid }),

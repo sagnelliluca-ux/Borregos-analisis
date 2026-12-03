@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { SLOTS, computeStats, formulas, rotationOf, type MatchState, type PlayerLine, type Side, type TeamLine } from '@volleyscope/domain';
+import { SLOTS, computeStats, formulas, rotationOf, type MatchMedia, type MatchState, type PlayerLine, type Side, type TeamLine } from '@volleyscope/domain';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/i18n';
 import { useLiveMatch, type Bootstrap, type RosterPlayer } from '../lib/live/useLiveMatch';
@@ -34,6 +34,12 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
     mutationFn: () => api.post(`/live/${boot.match.id}/status`, { status: 'finished' }),
     onSuccess: () => { setFinished(true); qc.invalidateQueries({ queryKey: ['matches'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }); },
   });
+
+  // Video of the match: what the set in play chose; while preparing a set, what is being chosen now
+  // (so the phone camera can be connected before confirming).
+  const [mediaDraft, setMediaDraft] = useState<MatchMedia | null>(null);
+  const preparing = canWrite && state.phase !== 'in_set' && state.phase !== 'finished';
+  const media: MatchMedia | null = preparing ? mediaDraft : (set?.media ?? null);
 
   return (
     <div className="page" style={{ maxWidth: 1760 }}>
@@ -73,12 +79,12 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
       {/* Before each set: the starting lineups get the full width (never squeezed into a side column). */}
       {canWrite && state.phase !== 'in_set' && state.phase !== 'finished' && (
         <div className="panel live-setup" data-testid="live-setup">
-          <div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} /></div>
+          <div className="panel-body"><SetStartPanel boot={boot} state={state} canWrite onStart={(p) => sync.record(p)} onMediaChange={setMediaDraft} /></div>
         </div>
       )}
 
       {/* Live video: its own row, centred and large. */}
-      {canWrite && <div className="live-video-row"><StudioPanel boot={boot} state={state} snap={snap} sync={sync} /></div>}
+      {canWrite && <div className="live-video-row"><StudioPanel boot={boot} state={state} snap={snap} sync={sync} media={media} /></div>}
 
       <div className="live-grid">
         <div className="live-col">

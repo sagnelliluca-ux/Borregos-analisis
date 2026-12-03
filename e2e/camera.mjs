@@ -39,15 +39,22 @@ const seed = await desk.evaluate(async (stamp) => {
   const away = (await post('/teams', { name: 'Águilas', shortName: 'AGU', color: '#dc2626' })).team.id;
   const match = (await post('/matches', { homeTeamId: home, awayTeamId: away, scheduledAt: new Date().toISOString() })).match.id;
   const dev = crypto.randomUUID();
-  await post(`/live/${match}/ops`, { ops: [{ id: crypto.randomUUID(), deviceId: dev, deviceSeq: 0, createdAt: new Date().toISOString(), payload: { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null } } }] });
   return { match, dev };
 }, Date.now());
 const point = (side, seq) => desk.evaluate(async ({ match, dev, side, seq }) => {
   await fetch(`/api/live/${match}/ops`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ops: [{ id: crypto.randomUUID(), deviceId: dev, deviceSeq: seq, createdAt: new Date().toISOString(), payload: { type: 'point', side } }] }) });
 }, { ...seed, side, seq });
 await desk.goto(`${BASE}/matches/${seed.match}/live`);
-await desk.getByTestId('studio').waitFor();
-await desk.getByTestId('add-camera').click();
+// Video is optional and chosen with the lineup, before the set: by default there is none.
+await desk.getByTestId('set-start').waitFor();
+if ((await desk.getByTestId('studio').getAttribute('data-source')) !== 'none') fail('video must be off by default');
+const ms = desk.getByTestId('media-options');
+if (!(await ms.getByRole('switch', { name: 'Transmitir en vivo' }).isDisabled())) fail('live stream needs a camera first');
+await ms.getByTestId('media-phone').click();
+await ms.getByRole('switch', { name: 'Transmitir en vivo' }).check();
+await desk.locator('[data-testid="studio"][data-source="phone"]').waitFor();
+if (SHOTS) { await ms.scrollIntoViewIfNeeded(); await desk.screenshot({ path: `${SHOTS}/cam-00-set-video-options.png` }); }
+step('set preparation: «Celular» + «Transmitir en vivo» chosen next to the lineup; the camera QR appears before confirming');
 const camUrl = (await desk.getByTestId('camera-url').innerText()).trim();
 if (!/^https:\/\/[\d.]+:\d+\/camera\?code=\d{6}&k=/.test(camUrl)) fail('camera QR url ' + camUrl);
 if (SHOTS) { await desk.getByTestId('studio').scrollIntoViewIfNeeded(); await desk.screenshot({ path: `${SHOTS}/cam-01-qr.png` }); }
@@ -62,6 +69,14 @@ await phone.getByTestId('cam-open').click();
 await phone.waitForFunction(() => { const v = document.querySelector('.cam-video'); return v && v.videoWidth > 0; }, null, { timeout: 15000 });
 if (!(await phone.evaluate(() => window.isSecureContext))) fail('camera page must be a secure context');
 step('phone joined from the QR over https and opened its camera');
+// Now start the set (teams without roster → no lineup) and check the choice is recorded for every device.
+await desk.getByTestId('lineup-tab-H').waitFor();
+await desk.getByTestId('first-serve-H').click();
+await desk.getByTestId('set-confirm').click();
+await desk.getByTestId('set-start').waitFor({ state: 'detached' });
+const ss = await desk.evaluate(async (m) => (await (await fetch(`/api/live/${m}/ops?after=0`)).json()).ops.find((o) => o.payload.type === 'set.start').payload.media, seed.match);
+if (ss?.source !== 'phone' || ss?.stream !== true) fail('set.start media ' + JSON.stringify(ss));
+step('set confirmed: the video choice travels in the set start (phone camera, live stream on)');
 
 // ── Low-latency preview on the computer (WebRTC) ──
 const tile = desk.getByTestId('camera-tile');
@@ -102,7 +117,7 @@ await desk.locator('[data-testid="stream-status"][data-status="live"]').waitFor(
 await phone.getByTestId('cam-live').waitFor({ timeout: 10000 });
 step('stream started from the computer: the phone began a live part, FFmpeg pushing to the RTMP server');
 await sleep(3000);
-await point('H', 1); await point('H', 2); await point('A', 3);
+await point('H', 11); await point('H', 12); await point('A', 13);
 await sleep(4000);
 if (SHOTS) { await desk.getByTestId('camera-tile').scrollIntoViewIfNeeded(); await desk.screenshot({ path: `${SHOTS}/cam-02-studio-live.png` }); await desk.getByTestId('stream-controls').scrollIntoViewIfNeeded(); await desk.screenshot({ path: `${SHOTS}/cam-02b-stream-controls.png` }); await phone.screenshot({ path: `${SHOTS}/cam-03-phone.png` }); }
 const live = await desk.evaluate(async (m) => (await (await fetch(`/api/live/${m}/stream`)).json()).stream, seed.match);

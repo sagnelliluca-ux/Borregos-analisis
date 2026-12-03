@@ -491,6 +491,14 @@ fn payload(p: &Value) -> Option<Value> {
                 }
                 _ => return None,
             }
+            match p.get("media") {
+                None | Some(Value::Null) => {}
+                Some(Value::Object(m)) if m.len() == 2 => {
+                    let source = m.get("source")?.as_str().filter(|s| ["none", "phone", "computer"].contains(s))?;
+                    o["media"] = json!({ "source": source, "stream": m.get("stream")?.as_bool()? });
+                }
+                _ => return None,
+            }
             o
         }
         "action" => {

@@ -51,7 +51,7 @@ export interface ActionExtras {
 }
 
 export type OpPayload =
-  | { type: 'set.start'; firstServe: Side; lineups: { H: SideLineup | null; A: SideLineup | null }; track?: DirectionTracking | null }
+  | { type: 'set.start'; firstServe: Side; lineups: { H: SideLineup | null; A: SideLineup | null }; track?: DirectionTracking | null; media?: MatchMedia | null }
   | { type: 'action'; side: Side; playerId: string | null; skill: string; evaluation: string; extras?: ActionExtras }
   | { type: 'point'; side: Side; reason?: string }
   | { type: 'substitution'; side: Side; outId: string; inId: string }
@@ -115,6 +115,13 @@ export interface RallyRecord {
 
 /** Which directions the controllers ask for in this set (chosen before the set, synced to every device). */
 export interface DirectionTracking { serve: boolean; attack: boolean }
+/**
+ * Video of the match, chosen before each set: no video, a phone as wireless camera, or a camera connected
+ * to the computer (webcam / HDMI capture card); and whether it is also streamed live. Both are optional.
+ */
+export interface MatchMedia { source: 'none' | 'phone' | 'computer'; stream: boolean }
+export const DEFAULT_MEDIA: MatchMedia = { source: 'none', stream: false };
+
 /** Before this option existed every serve asked for its arrow and attacks did not. */
 export const DEFAULT_TRACKING: DirectionTracking = { serve: true, attack: false };
 
@@ -135,6 +142,8 @@ export interface SetState {
   /** Liberos that actually entered the court in this set. */
   liberosUsed: { H: string[]; A: string[] };
   track: DirectionTracking;
+  /** null = not chosen for this set (matches recorded before the option existed). */
+  media: MatchMedia | null;
 }
 
 export type MatchPhase = 'not_started' | 'in_set' | 'between_sets' | 'finished';
@@ -285,6 +294,7 @@ export function replay(allOps: MatchOp[], dict: CodingDictionary, rules: MatchRu
           startLineups: { H: clone(p.lineups?.H ?? null), A: clone(p.lineups?.A ?? null) },
           substitutions: [], liberosUsed: { H: [], A: [] },
           track: { serve: p.track?.serve ?? DEFAULT_TRACKING.serve, attack: p.track?.attack ?? DEFAULT_TRACKING.attack },
+          media: p.media ? { source: p.media.source, stream: p.media.source !== 'none' && !!p.media.stream } : null,
         });
         state.phase = 'in_set';
         openRally = null;

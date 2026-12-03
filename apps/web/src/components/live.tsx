@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Switch } from './ui';
 import { LineupBuilder, draftFromLineup, draftIssues, draftToLineup, type LineupDraft } from './LineupBuilder';
-import { DEFAULT_TRACKING, findEvaluation, findSkill, type DirectionTracking, type OpPayload, type Side, type SideLineup, type MatchState } from '@volleyscope/domain';
+import { DEFAULT_MEDIA, DEFAULT_TRACKING, findEvaluation, findSkill, type DirectionTracking, type MatchMedia, type OpPayload, type Side, type SideLineup, type MatchState } from '@volleyscope/domain';
 import type { SyncStatus } from '../lib/live/sync';
 import type { Bootstrap, RosterPlayer, TeamBoot } from '../lib/live/useLiveMatch';
 
@@ -68,8 +68,10 @@ export function setStartPayload(boot: Bootstrap, firstServe: Side, useLineups: b
  * Before every set: starting lineup of each team (setter → setter's start → opposite on the diagonal →
  * outsides → middles → liberos) and who serves first. Nothing is recorded until "Confirmar".
  */
-export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
+export function SetStartPanel({ boot, state, onStart, canWrite, big, onMediaChange }: {
   boot: Bootstrap; state: MatchState; onStart: (p: OpPayload) => void; canWrite: boolean; big?: boolean;
+  /** The match centre shows the camera QR / streaming setup as soon as a source is chosen (before confirming). */
+  onMediaChange?: (m: MatchMedia) => void;
 }) {
   const n = state.sets.length + 1;
   const [drafts, setDrafts] = useState<Record<Side, LineupDraft>>(() => ({
@@ -80,12 +82,16 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
   const [first, setFirst] = useState<Side | null>(null);
   // Directions to record in this set: chosen here, before the set, for every device.
   const [track, setTrack] = useState<DirectionTracking>(() => state.sets[state.sets.length - 1]?.track ?? DEFAULT_TRACKING);
+  // Video of the match (optional): camera source and live stream, kept from the previous set.
+  const [media, setMediaRaw] = useState<MatchMedia>(() => state.sets[state.sets.length - 1]?.media ?? DEFAULT_MEDIA);
+  const setMedia = (m: MatchMedia) => { const v = { source: m.source, stream: m.source !== 'none' && m.stream }; setMediaRaw(v); onMediaChange?.(v); };
+  useEffect(() => { onMediaChange?.(media); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!canWrite) return <div className="faint">Esperando a que se inicie el set {n}…</div>;
   const issues = { H: draftIssues(drafts.H), A: draftIssues(drafts.A) };
   const ready = !issues.H.length && !issues.A.length && !!first;
   const confirm = () => {
     if (!ready) return;
-    onStart({ type: 'set.start', firstServe: first!, lineups: { H: draftToLineup(drafts.H), A: draftToLineup(drafts.A) }, track });
+    onStart({ type: 'set.start', firstServe: first!, lineups: { H: draftToLineup(drafts.H), A: draftToLineup(drafts.A) }, track, media });
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="set-start">
@@ -109,6 +115,24 @@ export function SetStartPanel({ boot, state, onStart, canWrite, big }: {
       </div>
       <LineupBuilder key={tab} roster={teamOf(boot, tab).roster} color={teamColor(boot, tab)} label={teamShort(boot, tab)}
         value={drafts[tab]} onChange={(d) => setDrafts((x) => ({ ...x, [tab]: d }))} testId={`lineup-builder-${tab}`} />
+      <div className="lb-q set-start-media" data-testid="media-options">
+        <div className="lb-q-title">Video del partido (opcional)</div>
+        <div className="media-choices" role="radiogroup" aria-label="Cámara del partido">
+          {([
+            ['none', 'Sin video', 'Solo scouting'],
+            ['phone', 'Celular', 'Cámara inalámbrica por Wi-Fi (QR)'],
+            ['computer', 'Cámara del computador', 'Webcam USB o capturadora HDMI'],
+          ] as const).map(([k, t, sub]) => (
+            <button key={k} type="button" role="radio" aria-checked={media.source === k} className={`media-choice ${media.source === k ? 'on' : ''}`}
+              onClick={() => setMedia({ ...media, source: k })} data-testid={`media-${k}`}>
+              <b>{t}</b><span>{sub}</span>
+            </button>
+          ))}
+        </div>
+        <div className="toggle-row"><span>Transmitir en vivo<br /><span className="faint" style={{ fontSize: 13 }}>
+          {media.source === 'none' ? 'Elige primero una cámara.' : 'YouTube, Facebook, Instagram, TikTok… con el marcador. La grabación para el análisis sigue igual.'}</span></span>
+          <Switch label="Transmitir en vivo" checked={media.stream} onChange={(v) => setMedia({ ...media, stream: v })} disabled={media.source === 'none'} /></div>
+      </div>
       <div className="lb-q set-start-track" data-testid="track-options">
         <div className="lb-q-title">Direcciones a registrar en el controlador</div>
         <div className="toggle-row"><span>Dirección del saque<br /><span className="faint" style={{ fontSize: 13 }}>Tras valorar el saque se dibuja la flecha.</span></span>
