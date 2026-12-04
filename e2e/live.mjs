@@ -65,6 +65,8 @@ await desk.getByTestId('scoreboard').waitFor();
 const matchId = desk.url().split('/matches/')[1].split('/')[0];
 step('desktop created match and opened live dashboard');
 
+// Match centre side panel → «Dispositivos» (one QR: controller or camera).
+await desk.getByRole('tab', { name: /^Dispositivos/ }).click();
 await desk.getByRole('button', { name: 'Conectar dispositivos' }).click();
 const code = (await desk.getByTestId('join-code').innerText()).trim();
 const session = await desk.evaluate(async (id) => (await (await fetch(`/api/live/${id}/session`)).json()).session, matchId);
@@ -100,6 +102,8 @@ await phone.getByTestId('set-confirm').click();
 await phone.getByTestId('current-server').filter({ hasText: 'Vega' }).waitFor(); // P1 of the serving team, from the rules engine
 await ipad.getByTestId('current-server').filter({ hasText: 'Vega' }).waitFor();
 step('set started from phone with the confirmed 5-1 lineup; iPad follows; both show the server (#1 Vega, P1)');
+await desk.getByTestId('current-server').filter({ hasText: 'Vega' }).waitFor(); // desktop scoreboard block: server + rotations
+await desk.getByRole('tab', { name: 'Rallies' }).click();
 
 const pts = async (side) => Number(await desk.getByTestId(`points-${side}`).innerText());
 const until = async (fn, label, ms = 5000) => {
@@ -188,14 +192,18 @@ await phone.getByRole('button', { name: 'SAQUE' }).click();
 await ipad.getByRole('button', { name: /^Saque positivo/ }).click();
 await phone.getByRole('button', { name: /^Saque positivo/ }).click();
 await Promise.all([ipad.getByTestId('serve-skip').click(), phone.getByTestId('serve-skip').click()]);
-await desk.getByText(/Posible duplicado/).waitFor();
+await desk.getByRole('tab', { name: /^Avisos/ }).click();
+await desk.getByTestId('issues').getByText(/Posible duplicado/).waitFor();
 step('same action sent simultaneously from iPhone and iPad → both stored, flagged as possible duplicate');
 
 // Correction from the desktop feed.
+await desk.getByRole('tab', { name: 'Rallies' }).click();
 const vegaRow = desk.locator('.feed-action', { hasText: 'Saque positivo' }).first();
 await vegaRow.hover();
 await vegaRow.getByRole('button', { name: 'Anular' }).click();
-await until(async () => (await desk.getByText(/Posible duplicado/).count()) === 0, 'duplicate resolved');
+await desk.getByRole('tab', { name: /^Avisos/ }).click();
+await desk.getByTestId('issues').waitFor();
+await until(async () => (await desk.getByTestId('issues').getByText(/Posible duplicado/).count()) === 0, 'duplicate resolved');
 step('desktop voided the duplicate; warning cleared');
 
 // Stats on desktop reflect the events.
@@ -213,6 +221,7 @@ const hOverflow = await phone.evaluate(() => document.documentElement.scrollWidt
 if (hOverflow) errors.push('phone landscape has horizontal overflow');
 
 // Organiser closes the session → devices are disconnected.
+await desk.getByRole('tab', { name: /^Dispositivos/ }).click();
 await desk.getByRole('button', { name: 'Cerrar sesión compartida' }).click();
 await phone.getByRole('heading', { name: 'Acceso cerrado' }).waitFor();
 await ipad.getByRole('heading', { name: 'Acceso cerrado' }).waitFor();

@@ -47,7 +47,7 @@ const point = (side, seq) => desk.evaluate(async ({ match, dev, side, seq }) => 
 await desk.goto(`${BASE}/matches/${seed.match}/live`);
 // Video is optional and chosen with the lineup, before the set: by default there is none.
 await desk.getByTestId('set-start').waitFor();
-if ((await desk.getByTestId('studio').getAttribute('data-source')) !== 'none') fail('video must be off by default');
+if ((await desk.getByTestId('media-none').getAttribute('aria-checked')) !== 'true' || await desk.getByTestId('studio').count()) fail('video must be off by default (no camera panel while preparing)');
 const ms = desk.getByTestId('media-options');
 if (!(await ms.getByRole('switch', { name: 'Transmitir en vivo' }).isDisabled())) fail('live stream needs a camera first');
 await ms.getByTestId('media-phone').click();

@@ -34,15 +34,39 @@ interface CamStatus { camera: boolean; recording: boolean; streaming: boolean; s
 
 const SOURCE_LABEL: Record<MatchMedia['source'], string> = { none: 'Sin video', phone: 'Celular', computer: 'Cámara del computador' };
 
-/**
- * Video of the match, as chosen before the set (Alineación inicial → Video del partido): no video, phone
- * cameras over Wi-Fi or a camera connected to this computer, and optionally the live stream with the
- * scoreboard. The source can still be switched here during the set (this computer only, e.g. if a camera fails).
- */
-export function StudioPanel({ boot, state, snap, sync, media }: {
-  boot: Bootstrap; state: MatchState; snap: SyncSnapshot; sync: LiveSync;
+export interface StudioMedia {
   /** Choice for the current set (or the one being prepared); null = not chosen (older matches). */
   media: MatchMedia | null;
+  /** Changed on this computer during the set (e.g. a camera failed); cleared when the set's choice changes. */
+  override: MatchMedia | null;
+  setOverride: (m: MatchMedia | null) => void;
+  /** What is in use now. */
+  eff: MatchMedia;
+  streamActive: boolean;
+  /** No camera and no stream: the panel shrinks to one line. */
+  off: boolean;
+}
+
+/** Which camera the match uses right now (lifted so the match centre can arrange the page around it). */
+export function useStudioMedia(media: MatchMedia | null, snap: SyncSnapshot): StudioMedia {
+  const [override, setOverride] = useState<MatchMedia | null>(null);
+  const mediaKey = JSON.stringify(media);
+  useEffect(() => setOverride(null), [mediaKey]);
+  const stream = snap.stream;
+  const streamActive = !!stream && ['waiting', 'starting', 'live'].includes(stream.status);
+  const phoneCams = snap.presence.filter((p) => p.role === 'camera').length;
+  const eff: MatchMedia = override ?? media ?? { source: phoneCams ? 'phone' : 'none', stream: streamActive };
+  return { media, override, setOverride, eff, streamActive, off: eff.source === 'none' && !eff.stream && !streamActive };
+}
+
+/**
+ * Video of the match, as chosen before the set (Preparar set → Video del partido): no video, phone
+ * cameras over Wi-Fi or a camera connected to this computer, and optionally the live stream with the
+ * scoreboard. The source can still be switched here during the set (this computer only, e.g. if a camera fails).
+ * The phone-camera QR lives in «Dispositivos → Cámara» (one QR on screen at a time): `onConnectCamera` opens it.
+ */
+export function StudioPanel({ boot, state, snap, sync, studio, onConnectCamera }: {
+  boot: Bootstrap; state: MatchState; snap: SyncSnapshot; sync: LiveSync; studio: StudioMedia; onConnectCamera: () => void;
 }) {
   const matchId = boot.match.id;
   const phoneCams = snap.presence.filter((p) => p.role === 'camera');
@@ -52,14 +76,8 @@ export function StudioPanel({ boot, state, snap, sync, media }: {
   }), [sync]);
   const stream = snap.stream;
   const sd = useMemo(() => scoreData(boot, state), [boot, state]);
-  const [addOpen, setAddOpen] = useState(false);
-  const [override, setOverride] = useState<MatchMedia | null>(null);
-  const mediaKey = JSON.stringify(media);
-  useEffect(() => setOverride(null), [mediaKey]);
-  const streamActive = !!stream && ['waiting', 'starting', 'live'].includes(stream.status);
-  const eff: MatchMedia = override ?? media ?? { source: phoneCams.length ? 'phone' : 'none', stream: streamActive };
+  const { media, override, setOverride, eff, streamActive, off } = studio;
   const [computerOpen, setComputerOpen] = useState(false);
-  useEffect(() => { if (eff.source === 'phone' && phoneCams.length === 0) setAddOpen(true); }, [eff.source]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The studio also publishes the scoreboard overlay while streaming (whatever the camera on air).
   const ovKey = streamActive ? JSON.stringify([sd, stream!.overlay, stream!.format, stream!.quality]) : null;
@@ -76,68 +94,71 @@ export function StudioPanel({ boot, state, snap, sync, media }: {
     ...(eff.source === 'computer' && computerOpen ? [{ id: sync.deviceId, name: 'Cámara del computador' }] : []),
     ...phoneCams.map((c, i) => ({ id: c.deviceId, name: `Celular ${i + 1}` })),
   ];
-  const off = eff.source === 'none' && !eff.stream && !streamActive;
+  if (off) {
+    return (
+      <div className="panel studio studio-off" data-testid="studio" data-source="none">
+        <span className="faint">Sin video en este set (solo scouting).</span>
+        <span className="spacer" />
+        <button className="btn btn-sm" onClick={() => { setOverride({ source: 'phone', stream: false }); onConnectCamera(); }} data-testid="add-camera">+ Agregar cámara</button>
+      </div>
+    );
+  }
 
   return (
-    <div className={`panel studio ${off ? 'studio-off' : ''}`} data-testid="studio" data-source={eff.source}>
+    <div className="panel studio" data-testid="studio" data-source={eff.source}>
       <div className="panel-head">
-        <div>
-          <h2>Cámaras y transmisión</h2>
+        <div style={{ minWidth: 0 }}>
+          <h2>Cámara</h2>
           <div className="faint" style={{ fontSize: 13, marginTop: 2 }} data-testid="studio-summary">
-            {media ? <>Este set: <b>{SOURCE_LABEL[media.source]}</b>{media.stream ? ' · con transmisión en vivo' : ''}. Se elige en «Alineación inicial».</> : 'Elige la cámara para este partido.'}
-            {override && <> · Cambiado aquí: <b>{SOURCE_LABEL[override.source]}</b></>}
+            {media ? <>Este set: <b>{SOURCE_LABEL[media.source]}</b>{media.stream ? ' · con transmisión' : ''}</> : 'Elige la cámara para este partido.'}
+            {override && <> · cambiado aquí: <b>{SOURCE_LABEL[override.source]}</b></>}
           </div>
         </div>
         <div className="spacer" />
         {stream?.status === 'live' && <span className="badge badge-live" data-testid="studio-live">EN VIVO {fmtMs(stream.stats.seconds * 1000)}</span>}
-        <div className="chips chips-sm" role="group" aria-label="Cámara (solo este computador)">
-          {(['none', 'phone', 'computer'] as const).map((k) => (
-            <button key={k} className={`chip ${eff.source === k ? 'on' : ''}`} aria-pressed={eff.source === k} onClick={() => setOverride({ source: k, stream: k !== 'none' && eff.stream })} data-testid={`studio-source-${k}`}>{SOURCE_LABEL[k]}</button>
+        <div className="segmented" role="group" aria-label="Cámara (solo este computador)">
+          {([['phone', 'Celular'], ['computer', 'Computador'], ['none', 'Sin video']] as const).map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={eff.source === k} onClick={() => setOverride({ source: k, stream: k !== 'none' && eff.stream })} data-testid={`studio-source-${k}`}>{l}</button>
           ))}
         </div>
-        {eff.source === 'phone' && <button className="btn btn-sm btn-primary" onClick={() => setAddOpen((x) => !x)} data-testid="add-camera"><Icon name="qr" size={15} /> Agregar celular</button>}
       </div>
-      {!off && (
-        <div className="panel-body stack">
-          {eff.source === 'none' && <p className="faint" style={{ margin: 0 }}>Sin cámara en este set.</p>}
-          {eff.source === 'phone' && (
-            <>
-              {addOpen && <AddCamera matchId={matchId} />}
-              {phoneCams.length === 0 && !addOpen && (
-                <div className="studio-empty">
-                  <Icon name="video" size={30} />
-                  <b>Sin celulares conectados</b>
-                  <span>Pulsa «Agregar celular» y escanea el QR con el celular que va a grabar (en un tripié, en horizontal).</span>
-                </div>
-              )}
-              {phoneCams.length > 0 && (
-                <div className={`studio-cams n${Math.min(phoneCams.length, 3)}`}>
-                  {phoneCams.map((c, i) => (
-                    <CameraTile key={c.deviceId} sync={sync} id={c.deviceId} name={`Celular ${i + 1}`} st={status[c.deviceId]} sd={sd} stream={stream}
-                      onAir={streamActive && (!stream!.cameraId || stream!.cameraId === c.deviceId)} />
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-          {eff.source === 'computer' && <LiveRecorder matchId={matchId} sync={sync} stream={stream} onReady={setComputerOpen} />}
-          {(eff.stream || streamActive) && <StreamControls matchId={matchId} stream={stream} cams={onAirCams} sd={sd} />}
-          {!eff.stream && !streamActive && eff.source !== 'none' && (
-            <p className="faint" style={{ margin: 0, fontSize: 13 }}>Transmisión en vivo desactivada para este set: el video se graba solo para el análisis.
-              {' '}<button className="link" onClick={() => setOverride({ ...eff, stream: true })} data-testid="enable-stream">Activar transmisión ahora</button></p>
-          )}
-        </div>
-      )}
-      {off && (
-        <div className="panel-body">
-          <p className="faint" style={{ margin: 0, fontSize: 14 }}>Sin video en este set (solo scouting). Para grabar o transmitir, elige la cámara al preparar el próximo set o con los botones de arriba.</p>
-        </div>
-      )}
+      <div className="panel-body stack">
+        {eff.source === 'none' && <p className="faint" style={{ margin: 0 }}>Sin cámara en este set.</p>}
+        {eff.source === 'phone' && (
+          <>
+            {phoneCams.length === 0 && (
+              <div className="studio-empty">
+                <Icon name="video" size={30} />
+                <b>Sin celulares conectados</b>
+                <span>Escanea el QR de cámara con el celular que va a grabar (en un tripié, en horizontal).</span>
+                <button className="btn btn-sm btn-primary" onClick={onConnectCamera} data-testid="add-camera"><Icon name="qr" size={15} /> Mostrar QR de cámara</button>
+              </div>
+            )}
+            {phoneCams.length > 0 && (
+              <div className={`studio-cams n${Math.min(phoneCams.length, 3)}`}>
+                {phoneCams.map((c, i) => (
+                  <CameraTile key={c.deviceId} sync={sync} id={c.deviceId} name={`Celular ${i + 1}`} st={status[c.deviceId]} sd={sd} stream={stream}
+                    onAir={streamActive && (!stream!.cameraId || stream!.cameraId === c.deviceId)} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {eff.source === 'computer' && <LiveRecorder matchId={matchId} sync={sync} stream={stream} onReady={setComputerOpen} />}
+        {(eff.stream || streamActive) && <StreamControls matchId={matchId} stream={stream} cams={onAirCams} sd={sd} />}
+        {!eff.stream && !streamActive && eff.source !== 'none' && (
+          <div className="studio-foot">
+            <button className="btn btn-sm" onClick={() => setOverride({ ...eff, stream: true })} data-testid="enable-stream">Transmitir…</button>
+            <span className="faint" style={{ fontSize: 13 }}>Sin transmisión en este set: el video se graba solo para el análisis.</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-function AddCamera({ matchId }: { matchId: string }) {
+/** QR (and https link) a phone scans to become a camera of this match; opens the shared session if needed. */
+export function CameraQr({ matchId, compact }: { matchId: string; compact?: boolean }) {
   const qc = useQueryClient();
   const key = ['live-session', matchId];
   const info = useQuery({ queryKey: key, queryFn: () => api.get<{ session: { code: string; secret: string } | null }>(`/live/${matchId}/session`) });
@@ -155,7 +176,7 @@ function AddCamera({ matchId }: { matchId: string }) {
     QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#0b0d12', light: '#ffffff' } }).then(setSvg).catch(() => setSvg(''));
   }, [url]);
   return (
-    <div className="studio-add" data-testid="camera-qr">
+    <div className={`studio-add ${compact ? 'compact' : ''}`} data-testid="camera-qr">
       <ErrorAlert error={info.error || open.error} />
       {!httpsPort && net.data ? <div className="alert alert-warning">Este servidor no tiene HTTPS activo: los celulares no permiten usar la cámara sin él. Reinicia la aplicación.</div> : null}
       {url ? (

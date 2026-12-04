@@ -120,7 +120,7 @@ export interface MeterMetric {
  * Ratios run 0–100 %, efficiencies are diverging around a centred zero (−1…+1),
  * counts share the larger of the two as full scale. Values are always printed.
  */
-export function ComparisonMeters({ metrics, ownLabel, rivalLabel }: { metrics: MeterMetric[]; ownLabel: string; rivalLabel: string }) {
+export function ComparisonMeters({ metrics, ownLabel, rivalLabel, compact }: { metrics: MeterMetric[]; ownLabel: string; rivalLabel: string; compact?: boolean }) {
   const fmt = (m: MeterMetric, v: number | null) => {
     if (v == null) return '—';
     if (m.kind === 'ratio') return `${Math.round(v * 100)}%`;
@@ -136,6 +136,21 @@ export function ComparisonMeters({ metrics, ownLabel, rivalLabel }: { metrics: M
     const max = m.kind === 'ratio' ? 1 : Math.max(1, m.own ?? 0, m.rival ?? 0);
     return <div className="meter-track"><div className={`meter-fill ${cls}`} style={{ width: `${(v / max) * 100}%` }} /></div>;
   };
+  // Compact: one line per metric — own value · both bars · rival value (the hint goes in the tooltip).
+  if (compact) {
+    return (
+      <div className="meters compact" role="table" aria-label={`Comparativa ${ownLabel} y ${rivalLabel}`}>
+        {metrics.map((m) => (
+          <div key={m.name} className="cmeter" role="row" title={m.hint}>
+            <span className="cmeter-n" role="rowheader">{m.name}</span>
+            <span className="cmeter-v own" role="cell" title={m.ownDetail}>{fmt(m, m.own)}</span>
+            <span className="cmeter-bars" aria-hidden>{bar(m, m.own, 'own')}{bar(m, m.rival, 'rival')}</span>
+            <span className="cmeter-v rival" role="cell" title={m.rivalDetail}>{fmt(m, m.rival)}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className="meters">
       <div className="legend">
