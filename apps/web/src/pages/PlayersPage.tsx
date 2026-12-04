@@ -7,7 +7,7 @@ import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import type { Player } from '../lib/types';
-import { ErrorAlert, Jersey, Modal, PositionBadge } from '../components/ui';
+import { ErrorAlert, Jersey, Modal, PageHeader, PositionBadge } from '../components/ui';
 import { PlayerForm, type PlayerInput } from '../components/forms';
 
 export function PlayersPage() {
@@ -32,11 +32,8 @@ export function PlayersPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div><div className="eyebrow">Gestión</div><h1 className="large-title">Jugadores</h1><p className="subtitle">Jugadores de Borregos y de los rivales.</p></div>
-        <div className="spacer" />
-        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo jugador</button>}
-      </div>
+      <PageHeader eyebrow="Plantel" title="Jugadores" subtitle="Jugadores de Borregos y de los rivales."
+        actions={canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo jugador</button>} />
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <input className="input" style={{ maxWidth: 260 }} placeholder="Buscar por nombre…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar jugadores" />
         <select className="input" style={{ maxWidth: 200 }} value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Filtrar por posición">

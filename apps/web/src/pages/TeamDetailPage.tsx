@@ -7,7 +7,7 @@ import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import type { Player, RosterEntry, Team } from '../lib/types';
-import { ErrorAlert, Field, Jersey, Modal, PositionBadge } from '../components/ui';
+import { ErrorAlert, Field, Jersey, Modal, PositionBadge, RowMenu } from '../components/ui';
 import { PlayerForm, TeamForm, type PlayerInput, type TeamInput } from '../components/forms';
 import { LineupEditor } from './LineupEditor';
 
@@ -123,10 +123,12 @@ function RosterPanel({ team, seasonId, roster, loading }: { team: Team; seasonId
                   <td>{r.isActive ? <span className="badge badge-success">Activo</span> : <span className="badge">Inactivo</span>}</td>
                   {canEdit && (
                     <td className="right" style={{ whiteSpace: 'nowrap' }}>
-                      <button className="btn btn-sm btn-ghost" onClick={() => { patch.reset(); setEditEntry(r); }}>Editar</button>
-                      <button className="btn btn-sm btn-ghost" onClick={() => patch.mutate({ entryId: r.id, isActive: !r.isActive })}>{r.isActive ? 'Desactivar' : 'Activar'}</button>
-                      <button className="btn btn-sm btn-ghost" style={{ color: 'var(--danger)' }}
-                        onClick={() => confirm(`¿Quitar a #${r.jerseyNumber} ${r.lastName} de esta plantilla? La ficha del jugador se conserva.`) && remove.mutate(r.id)}>Quitar</button>
+                      <RowMenu label="Más acciones" items={[
+                        { label: 'Editar', onClick: () => { patch.reset(); setEditEntry(r); } },
+                        { label: r.isActive ? 'Desactivar' : 'Activar', onClick: () => patch.mutate({ entryId: r.id, isActive: !r.isActive }) },
+                        { label: 'Quitar de la plantilla', danger: true,
+                          onClick: () => { if (confirm(`¿Quitar a #${r.jerseyNumber} ${r.lastName} de esta plantilla? La ficha del jugador se conserva.`)) remove.mutate(r.id); } },
+                      ]} />
                     </td>
                   )}
                 </tr>

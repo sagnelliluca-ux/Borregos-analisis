@@ -5,7 +5,7 @@ import { api, qs } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import type { Team } from '../lib/types';
-import { ErrorAlert, Modal } from '../components/ui';
+import { ErrorAlert, Modal, PageHeader } from '../components/ui';
 import { TeamForm, type TeamInput } from '../components/forms';
 
 export function TeamsPage() {
@@ -31,12 +31,11 @@ export function TeamsPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div><div className="eyebrow">Gestión</div><h1 className="large-title">Equipos</h1><p className="subtitle">Equipos de Borregos y rivales{season ? ` · plantillas de ${season.name}` : ''}</p></div>
-        <div className="spacer" />
-        <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Mostrar archivados</label>
-        {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo equipo</button>}
-      </div>
+      <PageHeader eyebrow="Plantel" title="Equipos" subtitle={`Equipos de Borregos y rivales${season ? ` · plantillas de ${season.name}` : ''}`}
+        actions={<>
+          <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Mostrar archivados</label>
+          {canEdit && <button className="btn btn-primary" onClick={() => { create.reset(); setCreating(true); }}>Nuevo equipo</button>}
+        </>} />
       <ErrorAlert error={error} />
       {isLoading && <div className="grid grid-cards">{[0, 1, 2].map((i) => <div key={i} className="skeleton" style={{ height: 140 }} />)}</div>}
       {data && teams.length === 0 && <div className="panel empty"><b>Todavía no hay equipos</b>{canEdit && 'Crea primero el equipo de Borregos y después sus rivales.'}</div>}

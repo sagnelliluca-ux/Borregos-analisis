@@ -7,7 +7,7 @@ import { useSeason } from '../lib/season';
 import type { Season, User } from '../lib/types';
 import { ROLE_ES } from '../lib/i18n';
 import { BRAND } from '../lib/brand';
-import { ErrorAlert, Field, Modal } from '../components/ui';
+import { ErrorAlert, Field, Modal, PageHeader, RowMenu } from '../components/ui';
 
 const ROLE_HELP: Record<UserRole, string> = {
   admin: 'Todo, incluida la gestión de miembros',
@@ -20,7 +20,7 @@ export function SettingsPage() {
   const { user } = useAuth();
   return (
     <div className="page">
-      <div className="page-head"><div><div className="eyebrow">{BRAND.product}</div><h1 className="large-title">Ajustes</h1><p className="subtitle">{user?.organizationName}</p></div></div>
+      <PageHeader eyebrow="Administración" title="Ajustes" subtitle={`${BRAND.product} · ${user?.organizationName ?? ''}`} />
       <SeasonsPanel />
       <UsersPanel />
     </div>
@@ -56,8 +56,10 @@ function SeasonsPanel() {
               <tr key={s.id}>
                 <td><strong>{s.name}</strong></td><td className="num">{s.startsOn}</td><td className="num">{s.endsOn}</td>
                 {canEdit && <td className="right">
-                  <button className="btn btn-sm btn-ghost" onClick={() => { save.reset(); setEdit(s); }}>Editar</button>
-                  <button className="btn btn-sm btn-ghost" style={{ color: 'var(--danger)' }} onClick={() => confirm(`¿Eliminar la temporada ${s.name}?`) && del.mutate(s.id)}>Eliminar</button>
+                  <RowMenu label="Más acciones" items={[
+                    { label: 'Editar', onClick: () => { save.reset(); setEdit(s); } },
+                    { label: 'Eliminar', onClick: () => { if (confirm(`¿Eliminar la temporada ${s.name}?`)) del.mutate(s.id); }, danger: true },
+                  ]} />
                 </td>}
               </tr>
             ))}

@@ -177,3 +177,51 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     </svg>
   );
 }
+
+// ───────── Page header (same layout on every list page) ─────────
+/** Eyebrow = navigation group, large title, optional subtitle; actions aligned to the right. */
+export function PageHeader({ eyebrow, crumbs, leading, title, subtitle, actions }: {
+  eyebrow?: ReactNode; crumbs?: ReactNode; leading?: ReactNode; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode;
+}) {
+  return (
+    <div className="page-head">
+      {leading}
+      <div style={{ minWidth: 0 }}>
+        {crumbs ? <div className="crumbs">{crumbs}</div> : eyebrow ? <div className="eyebrow">{eyebrow}</div> : null}
+        <h1 className="large-title">{title}</h1>
+        {subtitle && <p className="subtitle">{subtitle}</p>}
+      </div>
+      {actions && <><div className="spacer" /><div className="page-actions">{actions}</div></>}
+    </div>
+  );
+}
+
+// ───────── Row menu «⋯» (row actions grouped instead of repeated text buttons) ─────────
+export interface RowMenuItem { label: string; onClick: () => void; danger?: boolean; hidden?: boolean }
+
+export function RowMenu({ label, items }: { label: string; items: RowMenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', out);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  const shown = items.filter((i) => !i.hidden);
+  if (!shown.length) return null;
+  return (
+    <div className="rowmenu" ref={ref}>
+      <button type="button" className="btn btn-sm btn-ghost rowmenu-btn" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen((x) => !x)}>⋯</button>
+      {open && (
+        <div className="rowmenu-list" role="menu">
+          {shown.map((i) => (
+            <button key={i.label} type="button" role="menuitem" className={i.danger ? 'danger' : ''} onClick={() => { setOpen(false); i.onClick(); }}>{i.label}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

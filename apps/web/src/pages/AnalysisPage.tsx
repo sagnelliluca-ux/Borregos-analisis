@@ -277,7 +277,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
           onTime={onTime}
           onLoaded={onLoaded}
           onEnded={() => { if (eng.current.auto) advance(1); }}
-          className={present ? 'vplayer-big' : ''}
+          className={present ? 'vplayer-big' : active ? '' : 'vplayer-compact'}
           badge={current ? <span><b>{qi + 1}/{queue.length}</b> · {current.title}</span> : null}
           overlay={
             <>
@@ -288,7 +288,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
           }
         />
 
-        <div className="playbar">
+        {A.videos.size > 0 && <div className="playbar">
           <button className="btn btn-sm" onClick={() => advance(-1)} disabled={!queue.length} aria-label="Clip anterior" title="Clip anterior (P)">‹ Anterior</button>
           <button className="btn btn-sm btn-primary" data-testid="play-all" disabled={!resultSegs.length} onClick={() => startQueue(resultSegs, 0, true)}>
             Reproducir todo ({resultSegs.length})
@@ -309,7 +309,7 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
           </label>
           <label className="inline-field">Repetir <Switch label="Repetir secuencia" checked={ps.loop} onChange={(v) => setPs((p) => ({ ...p, loop: v }))} /></label>
           <button className="btn btn-sm btn-ghost" onClick={() => setModal('timing')} disabled={!canEdit} title="Antes / después de cada acción">Márgenes…</button>
-        </div>
+        </div>}
 
         {activeVideo && !present && (
           <div className="panel" style={{ padding: 12 }}>
@@ -343,14 +343,13 @@ export function AnalysisWorkspace({ seasonId, initial, initialVideo, initialTab 
                   <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>
                 ))}
               </div>
-              <span style={{ flex: 1 }} />
-              {tab === 'results' && !device && <>
+              {tab === 'results' && !device && <div className="analysis-actions">
                 {selected.size > 0 && <span className="faint" style={{ fontSize: 13 }}>{selected.size} seleccionadas</span>}
                 {selected.size > 0 && <button className="btn btn-sm" onClick={() => startQueue([...selected].map((id) => byId.get(id)).filter((a): a is AnalysisAction => !!a).map(toSegment).filter((s): s is Segment => !!s), 0, true)}>Reproducir selección</button>}
                 {canEdit && selected.size > 0 && <button className="btn btn-sm" onClick={() => setModal('save-selection')}>Guardar selección</button>}
                 {canEdit && <button className="btn btn-sm" disabled={!resultItems.length} onClick={() => setModal('save-results')}>Guardar como lista</button>}
                 <ExportButton vapi={A.vapi} title={describeFilters()} segs={resultSegs} disabled={!lib.ffmpeg} />
-              </>}
+              </div>}
             </div>
             <div className="panel-body">
               {tab === 'results' && (

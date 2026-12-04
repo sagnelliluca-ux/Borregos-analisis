@@ -33,7 +33,11 @@ export function summarize(played: PlayedRaw[], seasonId: string | null) {
     for (const set of m.sets) { record.pointsWon += set[us]; record.pointsLost += set[them]; }
   }
   return {
-    liveMatches: all.filter((m) => m.status === 'live').slice(0, 3),
+    // «En vivo» only while it is really being played; a match that reached its end but was never closed
+    // is listed apart so it can be closed (it still counts once its status is «finished»).
+    liveMatches: all.filter((m) => m.status === 'live' && m.phase !== 'finished').slice(0, 3),
+    unclosedMatches: all.filter((m) => m.status === 'live' && m.phase === 'finished').slice(0, 5),
+    summaries: all,
     recentMatches: all.filter((m) => m.status === 'finished').slice(0, 6),
     seasonRecord: record,
   };

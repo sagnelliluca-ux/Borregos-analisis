@@ -131,6 +131,7 @@ await desk.getByRole('button', { name: 'Limpiar' }).click();
 await filters.getByRole('button', { name: /^Recepción/ }).click();
 await filters.getByRole('group', { name: 'Equipo' }).getByRole('button', { name: 'Propio' }).click();
 if ((await count()) !== 2) fail('own receptions ' + (await count()));
+await filters.locator('summary', { hasText: 'Más filtros' }).click(); // zones, tactical phase, rally, rival, dates
 await filters.getByRole('group', { name: 'Rally' }).getByRole('button', { name: 'Ganado' }).click();
 if ((await count()) !== 2) fail('own receptions won');
 await desk.getByRole('button', { name: 'Limpiar' }).click();

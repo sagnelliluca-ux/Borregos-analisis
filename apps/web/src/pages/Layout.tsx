@@ -6,15 +6,25 @@ import { BRAND } from '../lib/brand';
 import { ROLE_ES } from '../lib/i18n';
 import { AppMark, Icon, type IconName } from '../components/ui';
 
-const NAV: { to: string; label: string; icon: IconName; end?: boolean }[] = [
-  { to: '/', label: 'Inicio', icon: 'dashboard', end: true },
-  { to: '/matches', label: 'Partidos', icon: 'matches' },
-  { to: '/teams', label: 'Equipos', icon: 'teams' },
-  { to: '/players', label: 'Jugadores', icon: 'players' },
-  { to: '/analysis', label: 'Análisis de video', icon: 'video' },
-  { to: '/videos', label: 'Videoteca', icon: 'library' },
-  { to: '/system', label: 'Centro de control', icon: 'pulse' },
-  { to: '/settings', label: 'Ajustes', icon: 'settings' },
+type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+/** Grouped by area: the match, the squad, video, administration. */
+const NAV: { label: string | null; items: NavItem[] }[] = [
+  { label: null, items: [
+    { to: '/', label: 'Inicio', icon: 'dashboard', end: true },
+    { to: '/matches', label: 'Partidos', icon: 'matches' },
+  ] },
+  { label: 'Plantel', items: [
+    { to: '/teams', label: 'Equipos', icon: 'teams' },
+    { to: '/players', label: 'Jugadores', icon: 'players' },
+  ] },
+  { label: 'Video', items: [
+    { to: '/analysis', label: 'Análisis de video', icon: 'video' },
+    { to: '/videos', label: 'Videoteca', icon: 'library' },
+  ] },
+  { label: 'Administración', items: [
+    { to: '/system', label: 'Centro de control', icon: 'pulse' },
+    { to: '/settings', label: 'Ajustes', icon: 'settings' },
+  ] },
 ];
 
 const THEMES: { value: ThemePref; icon: IconName; label: string }[] = [
@@ -38,7 +48,12 @@ export function Layout() {
           <div className="brand-name"><b>{BRAND.product}</b><span>{BRAND.discipline}</span></div>
         </div>
         <nav className="nav" aria-label="Principal">
-          {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end}><Icon name={n.icon} /> {n.label}</NavLink>)}
+          {NAV.map((g) => (
+            <div key={g.label ?? 'main'} className="nav-group">
+              {g.label && <div className="nav-label">{g.label}</div>}
+              {g.items.map((n) => <NavLink key={n.to} to={n.to} end={n.end}><Icon name={n.icon} /> {n.label}</NavLink>)}
+            </div>
+          ))}
         </nav>
         <div className="sidebar-foot">
           <div className="user-card">

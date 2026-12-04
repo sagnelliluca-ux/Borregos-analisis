@@ -5,7 +5,7 @@ import { api, errorText } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import { fmtMs, readDuration, uploadChunks, videoApi, type VideoInfo } from '../lib/video/api';
-import { ErrorAlert, Field, Modal, Segmented } from '../components/ui';
+import { ErrorAlert, Field, Modal, PageHeader, RowMenu, Segmented } from '../components/ui';
 
 interface MatchRow { id: string; scheduledAt: string; competition: string | null; status: string; homeName: string; awayName: string }
 const SOURCE: Record<VideoInfo['source'], string> = { upload: 'Archivo', recording: 'Grabación en vivo', url: 'Enlace' };
@@ -56,15 +56,11 @@ export function VideoLibraryPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1 className="large-title">Videoteca</h1>
-          <p className="subtitle">Videos de partidos por temporada. Cada partido admite varias fuentes (cámaras, grabaciones, enlaces).</p>
-        </div>
-        <div className="spacer" />
-        <Link className="btn" to="/analysis">Análisis de video</Link>
-        {canEdit && <button className="btn btn-primary" onClick={() => setAdding(true)}>Añadir video</button>}
-      </div>
+      <PageHeader eyebrow="Video" title="Videoteca" subtitle="Videos de partidos por temporada. Cada partido admite varias fuentes (cámaras, grabaciones, enlaces)."
+        actions={<>
+          <Link className="btn" to="/analysis">Análisis de video</Link>
+          {canEdit && <button className="btn btn-primary" onClick={() => setAdding(true)}>Añadir video</button>}
+        </>} />
       <ErrorAlert error={err ?? videos.error} />
       <div className="row-wrap" style={{ marginBottom: 16 }}>
         <input className="input" style={{ maxWidth: 280 }} placeholder="Buscar equipo, rival, competición…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar videos" />
@@ -107,8 +103,10 @@ export function VideoLibraryPage() {
                           <td><span className={`badge ${v.status === 'ready' ? 'badge-success' : v.status === 'error' ? '' : 'badge-warning'}`}>{STATUS[v.status]}</span></td>
                           <td className="right" style={{ whiteSpace: 'nowrap' }}>
                             {v.status === 'ready' && <Link className="btn btn-sm" to={`/analysis?match=${v.matchId}&video=${v.id}`}>Ver</Link>}
-                            {canEdit && <button className="btn btn-sm btn-ghost" onClick={() => rename(v)}>Renombrar</button>}
-                            {canEdit && <button className="btn btn-sm btn-ghost" onClick={() => del(v)}>Eliminar</button>}
+                            {canEdit && <RowMenu label="Más acciones" items={[
+                              { label: 'Renombrar', onClick: () => rename(v) },
+                              { label: 'Eliminar', onClick: () => del(v), danger: true },
+                            ]} />}
                           </td>
                         </tr>
                       ))}

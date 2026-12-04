@@ -6,7 +6,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { BRAND } from '../lib/brand';
 import { fmtDate, fmtDateTime, greeting } from '../lib/i18n';
-import { AnimatedNumber, BrandLogo, ErrorAlert, Icon } from '../components/ui';
+import { AnimatedNumber, BrandLogo, ErrorAlert, Icon, PageHeader } from '../components/ui';
 
 interface DashboardRaw {
   counts: Dashboard['counts'];
@@ -21,6 +21,7 @@ interface Dashboard {
   teams: { id: string; name: string; shortName: string; color: string; isOwnTeam: boolean; rosterSize: number }[];
   upcomingMatches: { id: string; scheduledAt: string; competition: string | null; venue: string | null; homeName: string; awayName: string; homeColor: string; awayColor: string }[];
   liveMatches: Summary[];
+  unclosedMatches: Summary[];
   recentMatches: Summary[];
   seasonRecord: { played: number; won: number; lost: number; setsWon: number; setsLost: number; pointsWon: number; pointsLost: number };
 }
@@ -47,31 +48,41 @@ export function DashboardPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="eyebrow">{BRAND.institution}{data?.currentSeason ? ` · Temporada ${data.currentSeason.name}` : ''}</div>
-          <h1 className="large-title">{greeting()}, {first}</h1>
-          <p className="subtitle">Resumen del programa de voleibol.</p>
-        </div>
-        <div className="spacer" />
-        <Link className="btn btn-primary" to="/matches"><Icon name="matches" size={16} /> Partidos</Link>
-      </div>
+      <PageHeader eyebrow={`${BRAND.institution}${data?.currentSeason ? ` · Temporada ${data.currentSeason.name}` : ''}`}
+        title={`${greeting()}, ${first}`} subtitle="Resumen del programa de voleibol."
+        actions={canEdit && <Link className="btn btn-primary" to="/matches?new=1"><Icon name="plus" size={16} /> Nuevo partido</Link>} />
       <ErrorAlert error={error} />
       {isLoading && <div className="grid grid-4">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 112 }} />)}</div>}
 
       {data && (
         <>
           {data.liveMatches.map((m) => <LiveCard key={m.id} m={m} />)}
+          {data.unclosedMatches.length > 0 && (
+            <div className="panel" data-testid="unclosed">
+              <div className="panel-head"><h2>Terminados sin cerrar</h2><div className="spacer" /><span className="faint" style={{ fontSize: 13 }}>Ciérralos para que cuenten en el balance</span></div>
+              <div>{data.unclosedMatches.map((m) => <ResultRow key={m.id} m={m} unclosed />)}</div>
+            </div>
+          )}
 
-          <div className="grid grid-3">
-            <SeasonRecord rec={data.seasonRecord} season={data.currentSeason?.name} />
-            <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          {data.seasonRecord.played > 0 ? (
+            <div className="grid grid-3">
+              <SeasonRecord rec={data.seasonRecord} season={data.currentSeason?.name} />
+              <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                <Kpi label="Equipos" value={data.counts.teams} />
+                <Kpi label="Jugadores" value={data.counts.players} />
+                <Kpi label="Partidos" value={data.counts.matches} />
+                <Kpi label="Analizados" value={data.counts.analyzedMatches} />
+              </div>
+            </div>
+          ) : (
+            /* No finished match yet: the four figures in one row, no empty balance card. */
+            <div className="grid grid-4">
               <Kpi label="Equipos" value={data.counts.teams} />
               <Kpi label="Jugadores" value={data.counts.players} />
               <Kpi label="Partidos" value={data.counts.matches} />
               <Kpi label="Analizados" value={data.counts.analyzedMatches} />
             </div>
-          </div>
+          )}
 
           {canEdit && pending.length > 0 && (
             <div className="panel">
@@ -188,21 +199,22 @@ function Mini({ label, a, b }: { label: string; a: number; b: number }) {
   );
 }
 
-function ResultRow({ m }: { m: Summary }) {
+function ResultRow({ m, unclosed }: { m: Summary; unclosed?: boolean }) {
   const us = m.homeOwn && !m.awayOwn ? 'H' : m.awayOwn && !m.homeOwn ? 'A' : null;
   const won = us && m.setsWon[us] > m.setsWon[us === 'H' ? 'A' : 'H'];
   return (
-    <Link to={`/matches/${m.id}/live`} style={{ display: 'grid', gridTemplateColumns: '92px 1fr auto', gap: 16, alignItems: 'center', padding: '14px 24px', borderTop: '1px solid var(--border)' }}>
-      <span className="faint num" style={{ fontSize: 13 }}>{fmtDate(m.scheduledAt)}</span>
+    <Link to={`/matches/${m.id}/live`} className="result-row">
+      <span className="faint num result-row-date">{fmtDate(m.scheduledAt)}</span>
       <div style={{ minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14 }}>
+        <div className="result-row-teams">
           <span className="team-dot" style={{ background: m.homeColor }} />{m.homeName}
           <span className="num" style={{ fontSize: 17, fontWeight: 700, padding: '0 4px' }}>{m.setsWon.H}–{m.setsWon.A}</span>
           {m.awayName}<span className="team-dot" style={{ background: m.awayColor }} />
         </div>
         <div className="set-chips" style={{ justifyContent: 'flex-start', marginTop: 6 }}>{m.sets.map((s, i) => <span key={i}>{s.H}-{s.A}</span>)}</div>
       </div>
-      {us ? <span className={`badge ${won ? 'badge-success' : ''}`}>{won ? 'Victoria' : 'Derrota'}</span> : <span className="badge">Final</span>}
+      {unclosed ? <span className="btn btn-sm btn-tinted">Cerrar partido <Icon name="chevron" size={14} /></span>
+        : us ? <span className={`badge ${won ? 'badge-success' : ''}`}>{won ? 'Victoria' : 'Derrota'}</span> : <span className="badge">Final</span>}
     </Link>
   );
 }

@@ -66,8 +66,21 @@ aparte con el CSS de la app copiado; no tocan el código de producción.
 | **I09** | Centro de partido · panel lateral plegado | [`implemented/I09-match-centre-desktop-folded.png`](implemented/I09-match-centre-desktop-folded.png) | — |
 | **I10** | Centro de partido · iPad entre sets | [`implemented/I10-match-centre-ipad-set-preparation.png`](implemented/I10-match-centre-ipad-set-preparation.png) | P06 |
 | **I11** | Centro de partido · celular entre sets | [`implemented/I11-match-centre-phone-set-preparation.png`](implemented/I11-match-centre-phone-set-preparation.png) | P06 |
+| **I12** | Controlador · iPad | [`implemented/I12-controller-ipad.png`](implemented/I12-controller-ipad.png) | C19 (antes) |
+| **I13** | Controlador · celular | [`implemented/I13-controller-phone.png`](implemented/I13-controller-phone.png) | C20 (antes) |
+| **I14** | Análisis de video | [`implemented/I14-analysis.png`](implemented/I14-analysis.png) | C12 (antes) |
+| **I15** | Análisis de video · iPad | [`implemented/I15-analysis-ipad.png`](implemented/I15-analysis-ipad.png) | C27 (antes) |
+| **I16** | Inicio | [`implemented/I16-dashboard.png`](implemented/I16-dashboard.png) | C01 (antes) |
+| **I17** | Inicio · celular | [`implemented/I17-dashboard-phone.png`](implemented/I17-dashboard-phone.png) | C25 (antes) |
+| **I18** | Partidos | [`implemented/I18-matches.png`](implemented/I18-matches.png) | C02 (antes) |
+| **I19** | Equipos | [`implemented/I19-teams.png`](implemented/I19-teams.png) | C07 (antes) |
+| **I20** | Detalle de equipo · plantilla | [`implemented/I20-team-detail-roster.png`](implemented/I20-team-detail-roster.png) | C08 (antes) |
+| **I21** | Jugadores | [`implemented/I21-players.png`](implemented/I21-players.png) | C10 (antes) |
+| **I22** | Videoteca | [`implemented/I22-video-library.png`](implemented/I22-video-library.png) | C14 (antes) |
+| **I23** | Ajustes | [`implemented/I23-settings.png`](implemented/I23-settings.png) | C15 (antes) |
+| **I24** | Centro de control | [`implemented/I24-system.png`](implemented/I24-system.png) | C16 (antes) |
 
-## Comparaciones (aprobado a la izquierda, implementado a la derecha)
+## Comparaciones (izquierda: aprobado o antes · derecha: implementado)
 
 | # | Archivo |
 |---|---|
@@ -76,3 +89,16 @@ aparte con el CSS de la app copiado; no tocan el código de producción.
 | **V05** | [`compare/V05-match-centre-phone.png`](compare/V05-match-centre-phone.png) |
 | **V06** | [`compare/V06-match-centre-set-preparation.png`](compare/V06-match-centre-set-preparation.png) |
 | **V07** | [`compare/V07-match-centre-no-video.png`](compare/V07-match-centre-no-video.png) |
+| **V12** | [`compare/V12-controller-ipad.png`](compare/V12-controller-ipad.png) (antes C19 → después I12) |
+| **V13** | [`compare/V13-controller-phone.png`](compare/V13-controller-phone.png) (antes C20 → después I13) |
+| **V14** | [`compare/V14-analysis.png`](compare/V14-analysis.png) (antes C12 → después I14) |
+| **V15** | [`compare/V15-analysis-ipad.png`](compare/V15-analysis-ipad.png) (antes C27 → después I15) |
+| **V16** | [`compare/V16-dashboard.png`](compare/V16-dashboard.png) (antes C01 → después I16) |
+| **V17** | [`compare/V17-dashboard-phone.png`](compare/V17-dashboard-phone.png) (antes C25 → después I17) |
+| **V18** | [`compare/V18-matches.png`](compare/V18-matches.png) (antes C02 → después I18) |
+| **V19** | [`compare/V19-teams.png`](compare/V19-teams.png) (antes C07 → después I19) |
+| **V20** | [`compare/V20-team-detail-roster.png`](compare/V20-team-detail-roster.png) (antes C08 → después I20) |
+| **V21** | [`compare/V21-players.png`](compare/V21-players.png) (antes C10 → después I21) |
+| **V22** | [`compare/V22-video-library.png`](compare/V22-video-library.png) (antes C14 → después I22) |
+| **V23** | [`compare/V23-settings.png`](compare/V23-settings.png) (antes C15 → después I23) |
+| **V24** | [`compare/V24-system.png`](compare/V24-system.png) (antes C16 → después I24) |

@@ -36,6 +36,10 @@ export function FilterPanel({ actions, matches, filters, onChange }: {
 }) {
   const set = <K extends keyof ActionFilters>(k: K, v: ActionFilters[K]) => onChange({ ...filters, [k]: v });
   const [playerQ, setPlayerQ] = useState('');
+  // Less used filters live under «Más filtros» (the column stays short); open when one of them is in use.
+  const advanced = [filters.startZones?.length, filters.endZones?.length, filters.phase && filters.phase !== 'all', filters.attackPhase && filters.attackPhase !== 'all',
+    filters.rallyResult && filters.rallyResult !== 'all', filters.opponentIds?.length, filters.dateFrom, filters.dateTo].filter(Boolean).length;
+  const [more, setMore] = useState(advanced > 0);
   const dict = matches[0]?.match.dictionary;
 
   const count = <K,>(key: (a: AnalysisAction) => K) => {
@@ -116,6 +120,8 @@ export function FilterPanel({ actions, matches, filters, onChange }: {
       {typeOptions.length > 0 && <Chips label="Tipo" values={filters.types} onChange={(v) => set('types', v)} options={typeOptions} />}
       <Chips label="Set" values={filters.sets} onChange={(v) => set('sets', v)} options={[...sets.keys()].sort().map((n) => ({ value: n, label: `Set ${n}`, count: sets.get(n) }))} />
       <Chips label="Rotación" values={filters.rotations} onChange={(v) => set('rotations', v)} options={[1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: `R${n}`, count: rots.get(n) ?? 0 }))} />
+      <details className="fmore" open={more || advanced > 0} onToggle={(e) => setMore((e.target as HTMLDetailsElement).open)}>
+      <summary>Más filtros{advanced > 0 && <span className="pcount">{advanced}</span>}<span className="faint">zonas, situación táctica, rally, rival, fechas</span></summary>
       <Chips label="Zona de inicio" values={filters.startZones} onChange={(v) => set('startZones', v)} options={[1, 2, 3, 4, 5, 6, 7, 8, 9].filter((z) => sz.has(z)).map((z) => ({ value: z, label: `Z${z}`, count: sz.get(z) }))} />
       <Chips label="Zona de destino (dirección)" values={filters.endZones} onChange={(v) => set('endZones', v)} options={[1, 2, 3, 4, 5, 6, 7, 8, 9].filter((z) => ez.has(z)).map((z) => ({ value: z, label: `Z${z}`, count: ez.get(z) }))} />
       <fieldset className="fgroup">
@@ -136,6 +142,7 @@ export function FilterPanel({ actions, matches, filters, onChange }: {
           <input className="input input-sm" type="date" aria-label="Hasta" value={filters.dateTo ?? ''} onChange={(e) => set('dateTo', e.target.value || undefined)} />
         </div>
       </fieldset>
+      </details>
       <label className="toggle-row" style={{ padding: '8px 0' }}>
         <span>Solo acciones con video</span>
         <Switch label="Solo acciones con video" checked={!!filters.withVideo} onChange={(v) => set('withVideo', v)} />

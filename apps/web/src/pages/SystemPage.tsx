@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/i18n';
-import { ErrorAlert, Segmented } from '../components/ui';
+import { ErrorAlert, PageHeader, Segmented } from '../components/ui';
 
 interface LogEntry { at: string; level: 'info' | 'warn' | 'error'; source: string; message: string }
 interface SystemInfo {
@@ -58,15 +58,9 @@ export function SystemPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="eyebrow">Sistema</div>
-          <h1 className="large-title">Centro de control</h1>
-          <p className="subtitle">{d ? `${d.app.name} ${d.app.version} · ${d.app.runtime === 'desktop' ? 'aplicación de escritorio' : 'servidor'} · activo desde ${fmtDateTime(d.app.startedAt)}` : 'Estado del sistema en tiempo real'}</p>
-        </div>
-        <div className="spacer" />
-        <span className={`sync-badge ${visible ? 'sync-connected' : 'sync-pending'}`}>{visible ? 'Actualizando cada 2 s' : 'En pausa'}</span>
-      </div>
+      <PageHeader eyebrow="Administración" title="Centro de control"
+        subtitle={d ? `${d.app.name} ${d.app.version} · ${d.app.runtime === 'desktop' ? 'aplicación de escritorio' : 'servidor'} · activo desde ${fmtDateTime(d.app.startedAt)}` : 'Estado del sistema en tiempo real'}
+        actions={<span className={`sync-badge ${visible ? 'sync-connected' : 'sync-pending'}`}>{visible ? 'Actualizando cada 2 s' : 'En pausa'}</span>} />
       <ErrorAlert error={q.error} />
       {!d ? <div className="grid grid-4">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 112 }} />)}</div> : (
         <>

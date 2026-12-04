@@ -6,12 +6,16 @@ compara con su prototipo aprobado antes de darla por terminada. Imágenes en [`d
 | Pantalla | Opción elegida | Prototipos aprobados | Implementado | Comparación | Estado |
 |---|---|---|---|---|---|
 | Centro de partido | **C** · espacio de trabajo + panel lateral plegable | P03, P04, P05, P06, P07 | I03–I11 | V03–V07 | ✅ Terminada (3 dic 2026) |
-| Controlador de scouting | — | — | — | — | Pendiente (siguiente) |
-| Análisis de video | — | — | — | — | Pendiente |
-| Navegación + Inicio | — | — | — | — | Pendiente |
-| Partidos, Equipos, Jugadores | — | — | — | — | Pendiente |
-| Videoteca, Ajustes, Centro de control, Reporte | — | — | — | — | Pendiente |
+| Controlador de scouting | Mejoras de la auditoría (aprobadas en bloque, 4 dic 2026) | — | I12, I13 | V12, V13 | ✅ Terminada |
+| Análisis de video | Mejoras de la auditoría (aprobadas en bloque) | — | I14, I15 | V14, V15 | ✅ Terminada |
+| Navegación + Inicio | Mejoras de la auditoría (aprobadas en bloque) | — | I16, I17 | V16, V17 | ✅ Terminada |
+| Partidos, Equipos, Jugadores | Mejoras de la auditoría (aprobadas en bloque) | — | I18–I21 | V18–V21 | ✅ Terminada |
+| Videoteca, Ajustes, Centro de control | Encabezado común y menú «⋯» (aprobados en bloque) | — | I22–I24 | V22–V24 | ✅ Terminada |
+| Reporte P-2/P-3 | Sin cambios (formato oficial ya aprobado) | — | — | — | Sin cambios |
 
+El 4 dic 2026 el usuario pidió aplicar el resto de las mejoras de la auditoría
+([`CURRENT_UI_STRUCTURE.md`](CURRENT_UI_STRUCTURE.md), problemas 8–17) **sin prototipos previos**. Cada pantalla
+se comparó igualmente con su captura anterior (antes / después en `design-previews/compare/`).
 ---
 
 ## 1. Centro de partido (`/matches/:id/live`)
@@ -92,3 +96,59 @@ cambiar de pestaña o de sección.
 - **El controlador** usa la misma preparación de set: se separó en piezas reutilizables (`useSetStart`,
   `SetStartLineups`, `SetStartMedia`, `SetStartTrack`, `SetStartFirstServe`, `SetStartConfirm`) sin cambiar su
   aspecto.
+
+---
+
+## 2. Controlador de scouting (`/scout/:id`) — problemas 8 y 9
+
+- **Celular**:
+  - el encabezado pasa a dos filas: marcador + Video/Ajustes arriba; conexión + selector **MTY / AGU** a todo el
+    ancho abajo. Ya nada se sale de la pantalla (antes se cortaban AGU y los iconos);
+  - el sacador y la rotación quedan en **una franja de 66 px** (antes ~100 px). El botón «Líbero» va al lado de la
+    rotación.
+- **iPad**: sin cambios de distribución (ya cabía todo: jugador → acción → resultado en tres columnas).
+- La preparación del set en el controlador es la misma de siempre (componentes compartidos con el Centro de partido).
+
+## 3. Análisis de video (`/analysis`) — problemas 10 y 11
+
+- **Sin video seleccionado**, el reproductor se reduce a una franja de 84 px y los resultados suben. La barra de
+  reproducción solo aparece si hay videos.
+- **Pestañas** (Resultados · Tendencias · Clips · Listas · Sincronización · Comparar): pasan a una segunda línea
+  si no caben, sin cortarse. Las acciones de los resultados (Guardar como lista, Exportar…) van en su propia fila.
+- **Columna de búsqueda más corta**: los filtros poco usados (zonas, situación táctica, resultado del rally,
+  rival, fechas) quedan en «Más filtros», que se abre solo si alguno está activo.
+
+## 4. Navegación e Inicio — problemas 12, 13 y 14
+
+- **Barra lateral agrupada**:
+  - Inicio y Partidos (sin título de grupo);
+  - **Plantel**: Equipos, Jugadores;
+  - **Video**: Análisis de video, Videoteca;
+  - **Administración**: Centro de control, Ajustes.
+  
+  En celular sigue siendo la fila superior.
+- **Inicio**:
+  - «En vivo» solo para partidos en juego;
+  - los que llegaron al final sin cerrarse aparecen en **«Terminados sin cerrar»**, con «Cerrar partido»;
+  - si aún no hay partidos terminados, el balance vacío desaparece y las cuatro cifras quedan en una fila;
+  - el botón «Partidos» (duplicaba la barra lateral) se cambia por **«Nuevo partido»**, que abre el formulario.
+
+## 5. Listas y encabezados — problemas 15, 16 y 17
+
+- **Partidos**:
+  - nueva columna **Resultado** (sets y parciales, calculados con el mismo motor que el resto de la app);
+  - estado **«Sin cerrar»** para los partidos terminados no cerrados;
+  - la competición y la sede van debajo del nombre del partido.
+- **Encabezado común** (`PageHeader`) en Inicio, Partidos, Equipos, Jugadores, Videoteca, Ajustes y Centro de
+  control: antetítulo = grupo de la barra lateral, título, subtítulo y acciones a la derecha.
+- **Menú «⋯» por fila**: plantilla del equipo (Editar · Desactivar · Quitar de la plantilla), Videoteca
+  (Renombrar · Eliminar) y temporadas (Editar · Eliminar). Ver/Analizar siguen visibles.
+
+### Verificación (pantallas 2–5)
+
+- Antes y después: `design-previews/compare/`, de V12 a V24.
+- Typecheck y pruebas unitarias: 81 de dominio y 30 de API.
+- Pruebas completas (las 8 pasan): `phase1`, `video` (ahora abre «Más filtros» antes del filtro de rally), `flow`,
+  `rotation`, `report`, `live`, `live-video` y `camera`.
+- Sin cambios en servidores, base de datos ni reglas. Los resultados de «Partidos» usan los datos que ya entregaba el
+  servidor para Inicio.
