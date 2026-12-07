@@ -1,0 +1,11 @@
+# Borregos Performance · módulo de visión.
+# The app installs these into its own Python environment (see docs/VISION.md). PyTorch is installed first from
+# the PyTorch index that matches the NVIDIA driver (CUDA wheels are not on PyPI for Windows); see
+# install-torch.txt for the pinned versions.
+ultralytics==8.4.230
+opencv-python-headless>=4.10,<5
+numpy>=1.26,<3
+pyyaml>=6
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+python-multipart>=0.0.12
