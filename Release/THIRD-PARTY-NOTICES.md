@@ -29,5 +29,6 @@ pulsar **Instalar** y queda en `<carpeta de datos>\vision\runtime\`.
 | uv 0.11.32 (Astral) | MIT / Apache-2.0 | Desde PyPI, SHA-256 fijado |
 | Python 3.12 (python-build-standalone) | PSF | Lo descarga uv |
 | OpenCV (opencv-python-headless) | Apache-2.0 | |
+| lap (asignación lineal para ByteTrack) | BSD-2-Clause | |
 | FastAPI / Starlette / Uvicorn | MIT / BSD-3-Clause | |
 | Dataset «volleyball-tracking» (RallyClips, Roboflow Universe) | CC BY 4.0 | Solo si se importa; hay que citar la fuente |
