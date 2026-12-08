@@ -62,7 +62,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
             return {"job": live, "existing": True}
         vid_, _, _ = runtime.resolve(p)  # fails clearly without an active version
         label = str(body.get("label") or "video")[:120]
-        params = {"videoId": vid, "label": label, **{k: body[k] for k in ("roi", "roiSize", "batch") if k in body}}
+        params = {"videoId": vid, "label": label, **_options(body)}
         return {"job": jobs.submit("analyze", params, f"Analizar · {label} ({vid_})")}
 
     @r.get("/library/{vid}/analysis")
@@ -149,6 +149,25 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         return {"history": bench.history(p)}
 
     return r
+
+
+def _options(body: dict) -> dict:
+    """Analysis options the user may change (thresholds matter: a model trained briefly gives low scores)."""
+    out = {}
+    for k, lo, hi in (("conf", 0.01, 0.9), ("ballStartConf", 0.01, 0.95), ("playerConf", 0.01, 0.95), ("roiSize", 160, 1024), ("batch", 1, 32), ("imgsz", 320, 1920)):
+        if body.get(k) is not None:
+            try:
+                v = float(body[k])
+            except (TypeError, ValueError):
+                raise VisionError("bad_param", f"{k}: no es un número válido.")
+            if not lo <= v <= hi:
+                raise VisionError("bad_param", f"{k}: debe estar entre {lo} y {hi}.")
+            out[k] = int(v) if k in ("roiSize", "batch", "imgsz") else v
+    if out.get("imgsz") and out["imgsz"] % 32:
+        raise VisionError("bad_param", "El tamaño de imagen debe ser múltiplo de 32.")
+    if "roi" in body:
+        out["roi"] = bool(body["roi"])
+    return out
 
 
 def handlers(p: Paths, videos_dir: Path | None) -> dict:

@@ -24,7 +24,8 @@ from .ball import BallTracker, candidates, interpolate_gaps
 from .players import PlayerTracker
 
 BALL, PLAYER = CLASSES.index("ball"), CLASSES.index("player")
-DEFAULTS = {"batch": 8, "roi": True, "roiSize": 384, "conf": 0.1, "playerConf": 0.25, "maxGap": 12}
+# conf: minimum score of any candidate; ballStartConf: to start (or restart) following the ball; playerConf: to track a player.
+DEFAULTS = {"batch": 8, "roi": True, "roiSize": 384, "conf": 0.1, "ballStartConf": 0.35, "playerConf": 0.25, "maxGap": 12, "imgsz": None}
 
 
 def _decoder(path: str, q: "queue.Queue", stop: threading.Event, stats: dict) -> None:
@@ -63,7 +64,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
     q: "queue.Queue" = queue.Queue(maxsize=48)
     st = {"decode": 0.0, "infer": 0.0, "roi": 0.0, "roiCalls": 0, "roiFound": 0, "track": 0.0, "write": 0.0}
     dec = threading.Thread(target=_decoder, args=(str(path), q, stop, st), daemon=True)
-    ball = BallTracker(w, h)
+    ball = BallTracker(w, h, float(q_["ballStartConf"]), fps)
     players = PlayerTracker(fps, (h, w))
     balls: list[tuple | None] = []
     n_players = 0
@@ -86,7 +87,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
             if ctx.cancelled():
                 raise Cancelled()
             t0 = time.perf_counter()
-            dets, _ = runtime.predict(model, [b[2] for b in batch], conf=q_["conf"], classes=[BALL, PLAYER])
+            dets, _ = runtime.predict(model, [b[2] for b in batch], imgsz=q_["imgsz"] or model.imgsz, conf=q_["conf"], classes=[BALL, PLAYER])
             st["infer"] += time.perf_counter() - t0
             for (i, ms, img), (xyxy, cf, cl) in zip(batch, dets):
                 t1 = time.perf_counter()
@@ -97,7 +98,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
                     if box:
                         x1, y1, x2, y2 = box
                         t2 = time.perf_counter()
-                        (rx, rc, _), _ = runtime.predict(model, [img[y1:y2, x1:x2]], imgsz=int(q_["roiSize"]), conf=q_["conf"], classes=[BALL])
+                        [(rx, rc, _)], _ = runtime.predict(model, [img[y1:y2, x1:x2]], imgsz=int(q_["roiSize"]), conf=q_["conf"], classes=[BALL])
                         st["roi"] += time.perf_counter() - t2
                         st["roiCalls"] += 1
                         roi_c = candidates(rx, rc, "roi", (x1, y1))
@@ -136,6 +137,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
             raise VisionError("empty_video", "El video no tiene fotogramas legibles.")
         msl = _frame_ms(writer)
         stats = _stats(filled_states, msl, fps, st, n, filled, frames_with_players, n_players, len(players.seen), time.time() - t_start, w)
+        stats["stats"]["staticDropped"] = ball.static_drops
         analysis = {
             "schemaVersion": results.SCHEMA_VERSION, "videoId": vid, "status": "done", "label": ctx.params.get("label"),
             "model": model.describe(), "params": q_, "video": {**info, "frames": n},
@@ -161,7 +163,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
 def _ball_row(s: tuple | None, w: int, h: int) -> list | None:
     if s is None:
         return None
-    return [round(s[0] / w, 5), round(s[1] / h, 5), round(s[2] / w, 5), round(s[3] / h, 5), round(float(s[4]), 3), s[5]]
+    return [round(float(s[0]) / w, 5), round(float(s[1]) / h, 5), round(float(s[2]) / w, 5), round(float(s[3]) / h, 5), round(float(s[4]), 3), s[5]]
 
 
 def _frame_ms(writer: results.Writer) -> list[int]:
@@ -234,7 +236,8 @@ def validate_against_labels(p: Paths, vid: str, states, msl: list[int], w: int, 
         if not got:
             fn += 1
             continue
-        g = balls[0]
+        # Hand-reviewed frames have at most one ball; be tolerant if a frame has several boxes.
+        g = min(balls, key=lambda b: math.hypot(s[0] - (b["x"] + b["w"] / 2) * w, s[1] - (b["y"] + b["h"] / 2) * h))
         gx, gy = (g["x"] + g["w"] / 2) * w, (g["y"] + g["h"] / 2) * h
         tol = max(12.0, math.hypot(g["w"] * w, g["h"] * h))
         if math.hypot(s[0] - gx, s[1] - gy) <= tol:

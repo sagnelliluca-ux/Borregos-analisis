@@ -7,6 +7,7 @@ Todo se maneja desde **Visión → Entrenamiento**. Ver [`docs/VISION.md`](../do
 | Carpeta | Qué es | De quién |
 |---|---|---|
 | `borregos_vision/` | Servicio: videos, fotogramas, etiquetas, datasets, cola de trabajos, entrenamiento, versiones | Borregos Performance |
+| `borregos_vision/pipeline/` | Motor de detección común (Videoteca y en vivo): modelo activo, balón (Kalman + ROI), ByteTrack, calibración, resultados, análisis, «Medir rendimiento» | Borregos Performance |
 | `tests/` | Pruebas (`pytest`; `-m "not slow"` salta los entrenamientos de prueba en CPU) | Borregos Performance |
 | `third_party/tobio/` | Tobio sin modificar (ver `UPSTREAM.md`) | Daniel Lu |
 | `requirements.txt`, `install-torch.txt` | Dependencias; PyTorch va aparte porque depende del controlador NVIDIA | — |

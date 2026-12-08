@@ -191,3 +191,78 @@ def test_calibration_profiles_api(lib):
     assert r.json()["error"]["code"] == "no_model"  # Tobio's court model not downloaded
     assert c.get("/library/..%2Fx/analysis").status_code in (400, 404)
     assert c.post("/library/nope/analyze", json={}).status_code == 404
+
+
+def test_analysis_with_a_detector_that_finds_things(lib, monkeypatch):
+    """The synthetic video has a white ball crossing the top and two dark «players». A fake model finds them with
+    thresholds; on odd frames the full frame «misses» the ball so the ROI search has to recover it, and between
+    40 % and 50 % of the clip nothing finds it (a gap the interpolation must not fill: it is longer than 12 frames)."""
+    import cv2
+    from borregos_vision.pipeline import runtime
+    from borregos_vision.pipeline.runtime import Loaded
+
+    c, videos = lib
+    calls = {"n": 0}
+
+    def fake_load(p, version=None, half=None):
+        return Loaded("v009", "0" * 64, 320, False, "cpu", None, {0: 0, 1: 1})
+
+    def fake_predict(model, images, *, imgsz=None, conf=0.1, classes=None):
+        out = []
+        for img in images:
+            full = img.shape[1] >= 320
+            idx = calls["n"] if full else calls["n"] - 1
+            if full:
+                calls["n"] += 1
+            boxes, confs, cls = [], [], []
+            hidden = 40 <= idx < 50
+            g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            top = g[: min(90, g.shape[0])]
+            ys, xs = np.where(top > 230)
+            if len(xs) and not hidden and not (full and idx % 2):
+                boxes.append([xs.min() - 1, ys.min() - 1, xs.max() + 1, ys.max() + 1]); confs.append(0.8); cls.append(0)
+            if full:
+                cnts, _ = cv2.findContours(((g < 35) * 255).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                for ct in cnts:
+                    x, y, w, h = cv2.boundingRect(ct)
+                    if h > 30:
+                        boxes.append([x, y, x + w, y + h]); confs.append(0.9); cls.append(1)
+            keep = [i for i, k in enumerate(cls) if classes is None or k in classes]
+            out.append((np.array([boxes[i] for i in keep], np.float32).reshape(-1, 4), np.array([confs[i] for i in keep], np.float32),
+                        np.array([cls[i] for i in keep], int)))
+        return out, {"preprocess": 0.0, "inference": 0.0, "postprocess": 0.0, "wall": 0.0}
+
+    monkeypatch.setattr(runtime, "load", fake_load)
+    monkeypatch.setattr(runtime, "predict", fake_predict)
+    monkeypatch.setattr(runtime, "resolve", lambda p, version=None: ("v009", "0" * 64, 320))
+    c.put("/library/vid-1/calibration", json={"corners": CORNERS})
+    j = wait_job(c, c.post("/library/vid-1/analyze", json={"label": "Sintético", "batch": 4}).json()["job"]["id"])
+    assert j["status"] == "done", (j["error"], (c.app.state.paths.logs / f"{j['id']}.error.txt").read_text()[-1500:] if j["error"] else "")
+    a = c.get("/library/vid-1/analysis").json()["analysis"]
+    s = a["stats"]
+    assert s["frames"] == 100
+    assert 75 <= s["ballDetectedPct"] <= 92  # everything except the hidden stretch (and the frames right after it)
+    assert s["ballRoiRecovered"] >= 30 and a["timing"]["roiHits"] >= 30  # the odd frames, recovered in the crop
+    assert s["gapCount"] == 0 or all(g["frames"] < 14 for g in s["gaps"]) or s["gaps"][0]["fromMs"] >= 1500
+    assert s["avgPlayers"] == 2 and s["tracks"] == 2  # two players, two stable track ids
+    fr = c.get("/library/vid-1/frames?start=0&end=4000").json()["frames"]
+    b0 = next(f["b"] for f in fr if f["b"] and f["b"][5] == "det")
+    assert 0 < b0[0] < 1 and 0 < b0[1] < 0.5
+    p = fr[0]["p"][0]
+    assert len(p) == 8 and p[6] is not None  # court position from the calibration
+    assert {f["b"][5] for f in fr if f["b"]} >= {"det", "roi"}
+
+
+def test_ball_tracker_drops_a_static_false_positive():
+    """A bright head in the stands at the same spot for over a second is not a ball in play."""
+    bt = BallTracker(1280, 720, fps=30)
+    states = []
+    for i in range(60):
+        bt.predicted()
+        cands = [(1250, 300, 12, 12, 0.9, "det")]
+        if i >= 40:
+            cands.append((300 + 15 * (i - 40), 250, 12, 12, 0.6, "det"))  # the real ball appears, moving
+        states.append(bt.update(cands))
+    assert bt.static_drops >= 1
+    assert all(s is None or s[0] < 1200 for s in states[35:])  # never back on the static spot
+    assert states[-1] is not None and states[-1][0] < 700  # following the moving ball

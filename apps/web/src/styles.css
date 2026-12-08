@@ -1385,3 +1385,8 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .vp-item { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: 500 var(--fs-foot) var(--font); cursor: pointer; text-align: left; }
 .vp-item:hover { background: var(--bg-hover); }
 @media (max-width: 1100px) { .vp-grid { grid-template-columns: 1fr; } .vp-main { position: static; } }
+
+.vp-options { margin-bottom: 10px; display: flex; flex-direction: column; gap: 10px; }
+.vp-options summary { cursor: pointer; font-weight: 600; font-size: var(--fs-foot); }
+.vp-options[open] > * + * { margin-top: 10px; }
+.vp-options .form-grid { grid-template-columns: 1fr 1fr; gap: 8px; }

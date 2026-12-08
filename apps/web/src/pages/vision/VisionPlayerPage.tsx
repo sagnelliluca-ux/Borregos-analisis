@@ -6,7 +6,7 @@ import { VideoPlayer, type PlayerHandle } from '../../components/video/VideoPlay
 import { VisionAlert } from '../../components/vision/common';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
-import { applyH, COURT_CORNERS, homography, libraryApi, visionApi, type Calibration, type DetFrame } from '../../lib/vision';
+import { applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame } from '../../lib/vision';
 
 const WINDOW = 20_000;
 const TRAIL_MS = 1500;
@@ -69,6 +69,8 @@ export function VisionPlayerPage() {
                 {st.state === 'done' ? 'Al día' : st.state === 'stale' ? 'Desactualizado' : st.state === 'none' ? 'Sin analizar' : st.state === 'error' ? 'Error' : 'En curso'}</span>}
             </div>
             <div className="panel-body vp-facts">
+              {canEdit && st && <AnalysisOptionsForm used={a?.params} busy={busy || st.state === 'queued' || st.state === 'running'}
+                onRun={(o) => act(() => libraryApi.analyze(id, video?.label ?? 'video', o))} />}
               {!a ? <div className="faint">{st?.state === 'error' ? st.error?.message : 'Este video todavía no tiene detecciones.'}</div> : (
                 <dl>
                   <div><dt>Modelo</dt><dd data-testid="vp-version">{a.model.version}{st?.state === 'stale' && <span className="faint"> (activa: {st.activeVersion})</span>} · {a.model.imgsz} px · {a.model.half ? 'FP16' : 'FP32'} · {a.model.device === 'cpu' ? 'CPU' : 'GPU'}</dd></div>
@@ -135,6 +137,27 @@ export function VisionPlayerPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+function AnalysisOptionsForm({ used, busy, onRun }: { used?: Record<string, unknown>; busy: boolean; onRun: (o: AnalysisOptions) => void }) {
+  const num = (k: string, d: number) => (typeof used?.[k] === 'number' ? (used[k] as number) : d);
+  const [o, setO] = useState<AnalysisOptions>({ conf: num('conf', 0.1), ballStartConf: num('ballStartConf', 0.35), playerConf: num('playerConf', 0.25), roi: used?.roi !== false, roiSize: num('roiSize', 384), imgsz: (used?.imgsz as number | null) ?? null });
+  const f = (k: keyof AnalysisOptions, v: string) => setO({ ...o, [k]: v === '' ? null : Number(v) });
+  return (
+    <details className="vp-options" data-testid="vp-options">
+      <summary>Opciones de análisis</summary>
+      <div className="form-grid">
+        <label className="field"><span>Umbral mínimo de candidatos</span><input className="input input-sm" type="number" step={0.01} min={0.01} max={0.9} value={o.conf ?? ''} onChange={(e) => f('conf', e.target.value)} /></label>
+        <label className="field"><span>Umbral para empezar a seguir el balón</span><input className="input input-sm" type="number" step={0.01} min={0.01} max={0.95} value={o.ballStartConf ?? ''} onChange={(e) => f('ballStartConf', e.target.value)} data-testid="opt-ball-start" /></label>
+        <label className="field"><span>Umbral de jugadores</span><input className="input input-sm" type="number" step={0.01} min={0.01} max={0.95} value={o.playerConf ?? ''} onChange={(e) => f('playerConf', e.target.value)} /></label>
+        <label className="field"><span>Tamaño de imagen (vacío = el del modelo)</span><input className="input input-sm" type="number" step={32} min={320} max={1920} value={o.imgsz ?? ''} onChange={(e) => f('imgsz', e.target.value)} /></label>
+        <label className="field"><span>Recorte del balón (px)</span><input className="input input-sm" type="number" step={32} min={160} max={1024} value={o.roiSize ?? ''} onChange={(e) => f('roiSize', e.target.value)} /></label>
+      </div>
+      <label className="check"><input type="checkbox" checked={o.roi !== false} onChange={(e) => setO({ ...o, roi: e.target.checked })} /> Buscar el balón en un recorte cuando se pierde</label>
+      <div className="faint vp-note">Si tu modelo tiene pocas épocas puede dar puntuaciones bajas y no detectar nada: baja los umbrales. Valores muy bajos traen más falsos positivos.</div>
+      <button className="btn btn-sm btn-tinted" disabled={busy} onClick={() => onRun(o)} data-testid="opt-run">Analizar con estas opciones</button>
+    </details>
   );
 }
 
@@ -254,6 +277,8 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
     if (L.trail) {
       const pts = trail(ms);
       for (let i = 1; i < pts.length; i++) {
+        // Never join two points the ball cannot travel between in that time (one of them is a false positive).
+        if (Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1]) > 0.15) continue;
         ctx.strokeStyle = `rgba(242,176,0,${0.15 + 0.75 * (i / pts.length)})`; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(X(pts[i - 1]![0]), Y(pts[i - 1]![1])); ctx.lineTo(X(pts[i]![0]), Y(pts[i]![1])); ctx.stroke();
       }

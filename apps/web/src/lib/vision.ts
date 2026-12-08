@@ -214,9 +214,12 @@ export interface BenchResult {
   estimates: { liveFps: number; liveLatencyMs: number; videoFps: number };
 }
 
+/** Analysis thresholds (defaults on the server: conf 0.1, ballStartConf 0.35, playerConf 0.25, model size, ROI 384). */
+export interface AnalysisOptions { conf?: number; ballStartConf?: number; playerConf?: number; imgsz?: number | null; roi?: boolean; roiSize?: number }
+
 export const libraryApi = {
   analyses: (ids: string[]) => call<{ analyses: Record<string, AnalysisStatus>; activeVersion: string | null }>('GET', `/library/analyses?ids=${ids.map(encodeURIComponent).join(',')}`),
-  analyze: (id: string, label: string) => call<{ job: Job; existing?: boolean }>('POST', `/library/${id}/analyze`, { label }),
+  analyze: (id: string, label: string, options: AnalysisOptions = {}) => call<{ job: Job; existing?: boolean }>('POST', `/library/${id}/analyze`, { label, ...options }),
   analysis: (id: string) => call<{ analysis: Analysis | null; status: AnalysisStatus; calibration: Calibration | null }>('GET', `/library/${id}/analysis`),
   frames: (id: string, start: number, end: number) => call<{ frames: DetFrame[] }>('GET', `/library/${id}/frames?start=${Math.floor(start)}&end=${Math.ceil(end)}`),
   calibration: (id: string) => call<{ calibration: Calibration | null }>('GET', `/library/${id}/calibration`),

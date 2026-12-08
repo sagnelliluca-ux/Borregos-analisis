@@ -165,3 +165,102 @@ Prueba completa: `node e2e/vision.mjs http://localhost:4000 [carpeta-capturas]`.
 | **Entrenamiento en GPU NVIDIA y velocidad real** | — | **No probado aquí: este entorno no tiene GPU.** Hay que probarlo en la laptop |
 | Descarga de uv con `curl.exe`/`tar.exe` y CUDA en Windows | — | No probado aquí (sin Windows real). Se probó el mismo flujo en Linux |
 | Importar desde Roboflow con una clave real | — | No probado aquí: este entorno no puede conectarse a Roboflow. Se probó con una API simulada y con un zip |
+
+---
+
+# Videoteca con el modelo activo (Fase 1 de «Videoteca y en vivo»)
+
+La auditoría previa está en [`VISION-VIDEOTECA-AUDIT.md`](VISION-VIDEOTECA-AUDIT.md).
+
+## Un solo motor
+`vision/borregos_vision/pipeline/` tiene **una** implementación de cada pieza. La usan la Videoteca, el
+pre-etiquetado y, en la Fase 2, el modo en vivo.
+
+| Pieza | Qué hace |
+|---|---|
+| `runtime.py` | Carga la **versión activa** una vez (FP16 si hay GPU) y la reutiliza. Se identifica por versión + SHA-256 de su `model.pt`. Si activas otra versión, se carga la nueva en la siguiente petición. Hay como mucho 2 modelos en memoria |
+| `ball.py` | Kalman de velocidad constante con «puerta» de búsqueda que crece mientras no se ve el balón. Si el fotograma completo no encuentra el balón cerca de la predicción, se busca en un **recorte de 384 px a resolución nativa** (ROI). En video guardado, una segunda pasada rellena huecos de hasta 12 fotogramas entre dos detecciones |
+| `players.py` | ByteTrack de Ultralytics (paquete `lap`) |
+| `calibration.py` | Homografía imagen ↔ cancha (9 × 18 m) con las 4 esquinas y la red. Coordenadas normalizadas, así que sirve aunque cambie la resolución. Perfiles de cámara reutilizables. Propuesta automática con el modelo de cancha de Tobio |
+| `results.py` | Carpeta `<id>.vision` junto al video |
+| `analyze.py` | Trabajo «analyze»: decodificación en su hilo, detección por lotes, ROI, seguimiento, proyección a la cancha |
+| `bench.py` | Trabajo «bench» («Medir rendimiento») |
+
+## Resultados por video: `<datos>\videos\<id>.vision\`
+
+| Archivo | Contenido |
+|---|---|
+| `analysis.json` | `schemaVersion` 1, modelo (versión, **SHA-256**, tamaño, FP16/FP32, dispositivo), parámetros, calibración usada, estadísticas (balón: detectado, en fotograma completo, recuperado por ROI, interpolado; jugadores; huecos y saltos imposibles), tiempos por etapa y validación contra fotogramas revisados |
+| `detections.sqlite` | Tabla `frames` (`frame` es la clave, con índice `frames_ms` por tiempo): balón `[cx, cy, w, h, conf, src]` y jugadores `[[track, x1, y1, x2, y2, conf, x_m, y_m]]`, normalizados. Además, la tabla `tracks` y la tabla `meta` (`schema_version`, versión y SHA-256 del modelo) |
+| `calibration.json` | Calibración de la cancha de ese video |
+
+Un análisis nuevo se escribe en archivos `.part` y reemplaza al anterior solo al terminar. Si lo cancelas o falla,
+los resultados previos siguen intactos. Al borrar un video de la Videoteca se borra su carpeta `.vision`.
+
+## Estados en la Videoteca
+- **Sin analizar**, **En cola**, **Analizando N %**, **Analizado · vNNN**, **Desactualizado** (la versión activa ya no
+  es la usada; los resultados viejos siguen visibles) y **Error**.
+- **Analizar seleccionados**: los encola en orden; corren uno a la vez en el carril GPU y se pueden cancelar.
+- **Los enlaces externos no se analizan**: no tienen archivo en la computadora.
+
+## Reproductor con detecciones (`/videos/:id/vision`)
+- **Capas** (activables): jugadores con número de seguimiento, balón (círculo lleno = detectado, doble = recuperado
+  en recorte, discontinuo = interpolado, punteado = solo predicho), trayectoria de 1,5 s y cancha calibrada.
+- **Sincronía**: las capas se dibujan en la interfaz, sobre el fotograma que se muestra (`requestVideoFrameCallback`).
+  Las detecciones se piden por ventanas de 20 s.
+- **«Dónde falla»**: los tramos de ≥ 0,5 s sin balón y los saltos imposibles. Un clic lleva a ese momento.
+- **Precisión real**: si el video se usó en Entrenamiento («Desde la Videoteca») y tiene fotogramas revisados, el
+  análisis da precisión y recall del balón contra ellos. Si no, solo el % detectado, que **no es precisión**.
+- **Calibración**:
+  - se arrastran 4 esquinas y 2 extremos de la red, o se usa «Proponer automáticamente»;
+  - «Guardar como cámara» y «Usar una cámara guardada» sirven para los videos de la misma cámara;
+  - se aplica en el siguiente análisis.
+
+## Medir rendimiento (Entrenamiento → Módulo)
+- **Qué mide** con la versión activa, por etapa: decodificar (con un video real de la Videoteca), detectar con el
+  fotograma completo (FP32 y FP16, uno a uno y por lotes de 8), recorte del balón, ByteTrack, Kalman, homografía y
+  vista previa JPEG.
+- **También guarda** la GPU, la memoria (pico, reservada, libre) y dos estimaciones: FPS en vivo (la etapa más lenta)
+  con su retraso (la suma), y FPS de análisis de video.
+- **Historial** en `vision\benchmarks\`.
+
+## Validación de esta fase (en este entorno: CPU, sin GPU)
+
+> Los números de tu laptop con tu modelo hay que medirlos allí: **Medir rendimiento** y analizar un video corto
+> de la Videoteca. Los de esta tabla son de un procesador Xeon de 4 núcleos, sin GPU.
+
+**Video**: clip de 25 s de un partido profesional (1280×720, 29 fps, 725 fotogramas, cámara elevada detrás del fondo;
+es el video de demostración de Tobio). **Modelos**: los de Tobio, registrados como versiones solo para esta prueba:
+balón (v002, analizado a 960 px) y jugadores (v003, a 640 px). Tu modelo propio no está en este entorno.
+
+| Medida (CPU, PyTorch FP32) | Resultado |
+|---|---|
+| Análisis de video, balón a 960 px | **22,7 FPS** (detección 41,8 ms/fotograma; recorte 19,6 ms en 76 búsquedas) |
+| Análisis de video, jugadores a 640 px | **52,7 FPS** (seguimiento 0,8 ms/fotograma) |
+| «Medir rendimiento» con ese video (jugadores, 640 px) | decodificar 0,8 ms · detectar 33 ms (lotes de 8: 17,6 ms) · recorte 15,8 ms · ByteTrack 0,5 ms · Kalman 0,006 ms · vista previa 1,2 ms → estimado **30 FPS en vivo**, **57 FPS** de análisis |
+| Balón detectado | **78,9 %** de los fotogramas (74,6 % en el fotograma completo + 4,3 % recuperado en el recorte); **86,1 %** con interpolación |
+| Huecos sin balón ≥ 0,5 s | 6, el más largo de 0,8 s |
+| Falsos positivos quietos descartados | 5 |
+| Revisión a ojo de 7 momentos | 4 bien, 1 en un objeto amarillo fuera de la cancha (carrito de balones), 2 sin balón |
+| Jugadores | 10,3 por fotograma; **53 seguimientos para ~12 personas** en 25 s (los números se cortan con cruces y oclusiones); incluye árbitros y personal |
+
+**Dónde falla (visto en el video)**
+- **Falsos positivos del balón**: objetos amarillos fuera de la cancha, la cinta de la red y cabezas o luces en la
+  grada.
+  - Al principio el seguimiento se «pegaba» a un falso positivo quieto. Por eso se agregó la regla: si el «balón» no
+    se mueve en 1 s, se suelta y ese punto se ignora 10 s. Con ella, la coincidencia con las etiquetas de prueba
+    subió de 0,21 a 0,74.
+  - Efecto secundario conocido: un balón sostenido más de 1 s (antes del saque) se deja de seguir hasta que vuela.
+- **Seguimiento de jugadores**: ByteTrack no reconoce a la persona cuando reaparece, así que los números cambian.
+  La asignación de nombres a mano es la fase de identidad, todavía pendiente.
+- **Propuesta automática de esquinas**: aproximada. Hay que ajustarla arrastrando.
+- **Umbrales**: un modelo con pocas épocas puede dar puntuaciones bajas. Por ejemplo, el modelo de prueba entrenado
+  aquí en CPU daba como máximo 0,02 y el análisis no encontraba nada. Los umbrales se ajustan en «Opciones de
+  análisis».
+
+**Errores encontrados y corregidos al validar con detecciones reales**
+- Coordenadas `float32` que no se podían guardar en JSON.
+- El resultado de la búsqueda en el recorte se leía mal, y habría hecho caer el análisis la primera vez que se
+  perdiera el balón.
+
+Ahora una prueba con un detector sintético cubre los dos casos.
