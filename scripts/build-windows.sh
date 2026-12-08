@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 pnpm install --frozen-lockfile
+# The vision module's Python code is embedded: never ship compiled caches from local test runs.
+find vision -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 # 1. Web interface (embedded into the executable).
 pnpm --filter @volleyscope/web build
 # 2. Default coding dictionary, exported from the shared domain package so both servers use the same one.

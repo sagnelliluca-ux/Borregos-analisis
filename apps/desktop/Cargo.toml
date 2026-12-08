@@ -41,6 +41,10 @@ base64 = "0.22"
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+# Vision module: HTTP/1 client to the local Python service, SHA-256 of downloaded tools.
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+ring = "0.17"
 
 [target.'cfg(not(windows))'.dependencies]
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }

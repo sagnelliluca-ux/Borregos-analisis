@@ -15,3 +15,19 @@ La exportación de compilaciones de video y la reparación de grabaciones en viv
   o elimina la copia extraída y coloca `ffmpeg.exe` en el PATH.
 
 FFmpeg es una marca de Fabrice Bellard, creador del proyecto FFmpeg.
+
+## Módulo de visión (Visión → Entrenamiento)
+
+No va dentro del .exe salvo el código propio del servicio (`vision/borregos_vision`). Lo demás se descarga al
+pulsar **Instalar** y queda en `<carpeta de datos>\vision\runtime\`.
+
+| Componente | Licencia | Notas |
+|---|---|---|
+| **Tobio** (Daniel Lu), copia parcial en `vision/third_party/tobio` | El README dice MIT; el repositorio no tiene archivo LICENSE | https://github.com/FinityFly/tobio, commit `46fa777`. Sus pesos se descargan opcionalmente |
+| **Ultralytics YOLO** 8.4.230 | **AGPL-3.0** (https://ultralytics.com/license) | Según Ultralytics, la AGPL cubre también los modelos que se entrenan con ella. Uso personal: sin problema práctico. Para distribuir o vender la app haría falta publicar el código bajo AGPL o una licencia Enterprise |
+| PyTorch 2.9.1 / torchvision 0.24.1 | BSD-3-Clause | Desde download.pytorch.org (CUDA) |
+| uv 0.11.32 (Astral) | MIT / Apache-2.0 | Desde PyPI, SHA-256 fijado |
+| Python 3.12 (python-build-standalone) | PSF | Lo descarga uv |
+| OpenCV (opencv-python-headless) | Apache-2.0 | |
+| FastAPI / Starlette / Uvicorn | MIT / BSD-3-Clause | |
+| Dataset «volleyball-tracking» (RallyClips, Roboflow Universe) | CC BY 4.0 | Solo si se importa; hay que citar la fuente |

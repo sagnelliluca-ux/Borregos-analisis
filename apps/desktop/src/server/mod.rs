@@ -15,6 +15,7 @@ mod system;
 mod lineup;
 mod media;
 mod video;
+pub mod vision;
 
 use crate::db::{self, Db};
 use axum::{
@@ -46,6 +47,8 @@ pub struct AppState {
     /// HTTPS port (0 = not available).
     pub https_port: std::sync::atomic::AtomicU16,
     pub gui: bool,
+    /// Vision module (Python service for training and computer vision).
+    pub vision: Arc<vision::Vision>,
 }
 pub type St = Arc<AppState>;
 
@@ -63,6 +66,7 @@ pub fn router(state: St) -> Router {
         .nest("/live", live::routes())
         .nest("/system", system::routes())
         .merge(video::routes())
+        .nest("/vision", vision::routes())
         .fallback(|| async { ApiError::new(404, "No encontrado") });
     Router::new()
         .nest("/api", api)
@@ -97,7 +101,9 @@ async fn json_only(req: Request, next: Next) -> Response {
     // Raw video chunks are accepted only on the upload route.
     let path = req.uri().path();
     let video_chunk = ctype.starts_with("application/octet-stream") && path.starts_with("/api/videos/") && path.ends_with("/content");
-    if mutating && has_body && !is_json && !video_chunk {
+    // Vision uploads (videos, dataset zips) are multipart; those routes require the `x-vision: 1` header instead.
+    let vision = path.starts_with("/api/vision/") && req.headers().get("x-vision").and_then(|v| v.to_str().ok()) == Some("1");
+    if mutating && has_body && !is_json && !video_chunk && !vision {
         return ApiError::new(415, "Se requiere un cuerpo JSON").into_response();
     }
     next.run(req).await
