@@ -84,9 +84,40 @@ class Paths:
     def settings_file(self) -> Path: return self.root / "settings.json"
     @property
     def active_file(self) -> Path: return self.models / "active.json"
+    @property
+    def registry_file(self) -> Path: return self.models / "registry.json"
+    @property
+    def backups(self) -> Path: return self.models / "respaldos"
+    @property
+    def engines(self) -> Path: return self.models / "motores"
+
+    # Model families: «deteccion» keeps the original layout (models/versiones, models/active.json) so that the
+    # versions trained before families existed keep working exactly as they did.
+    def family_root(self, family: str = "deteccion") -> Path:
+        return self.models if family == "deteccion" else self.models / family
+
+    def family_versions(self, family: str = "deteccion") -> Path:
+        return self.family_root(family) / "versiones"
+
+    def family_active(self, family: str = "deteccion") -> Path:
+        return self.family_root(family) / "active.json"
+
+    # Actions: examples (pose prototypes + validation set) and the evaluation set built from them.
+    @property
+    def actions(self) -> Path: return self.root / "acciones"
+    @property
+    def examples_index(self) -> Path: return self.actions / "ejemplos.json"
+    @property
+    def examples_dir(self) -> Path: return self.actions / "ejemplos"
+    @property
+    def examples_frames(self) -> Path: return self.actions / "fotogramas"
+    @property
+    def validation_file(self) -> Path: return self.actions / "validacion.json"
+    @property
+    def live_file(self) -> Path: return self.root / "envivo.json"
 
     def ensure(self) -> "Paths":
         for p in (self.videos, self.own_images, self.own_labels, self.own_thumbs, self.imported, self.builds,
-                  self.base_models, self.versions, self.runs, self.logs):
+                  self.base_models, self.versions, self.runs, self.logs, self.engines, self.examples_dir, self.examples_frames):
             p.mkdir(parents=True, exist_ok=True)
         return self

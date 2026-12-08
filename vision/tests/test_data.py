@@ -102,8 +102,14 @@ def test_import_zip_mapping_and_build(data_dir, tmp_path, video):
     p = Paths(data_dir).ensure()
     meta = roboflow.import_zip(p, _make_rf_zip(tmp_path / "rf.zip"), name="rf", source={"kind": "zip"})
     assert meta["names"] == ["volleyball", "person", "referee"]
-    assert meta["mapping"] == {"0": "ball", "1": "player", "2": None}
-    assert meta["counts"]["train"] == 3 and meta["counts"]["val"] == 2
+    assert meta["mapping"] == {"0": "ball", "1": "player", "2": None} and meta["family"] == "deteccion"
+    # New imports are split by groups (never at random). Five identical pictures are one group: the last one is held
+    # out and the card says the validation is not reliable.
+    assert meta["splitMode"] == "agrupada" and meta["split"]["groups"] == 1 and meta["split"]["singleGroup"] is True
+    assert meta["counts"]["train"] == 4 and meta["counts"]["val"] == 1
+    # The author's split is still available.
+    meta = roboflow.apply_mapping(p, meta["id"], meta["mapping"], split_mode="autor")
+    assert meta["counts"]["train"] == 3 and meta["counts"]["val"] == 2 and meta["split"] is None
     assert meta["counts"]["boxes"] == {"ball": 5, "player": 4, "net": 0} and meta["counts"]["dropped"] == 4
     poly = (p.imported / meta["id"] / "yolo" / "train" / "labels" / "train__train0.txt").read_text().split()
     assert poly == ["0", "0.500000", "0.500000", "0.200000", "0.200000"]

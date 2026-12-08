@@ -108,6 +108,19 @@ def window(vdir: Path, from_ms: int, to_ms: int, limit: int = 4000) -> list[dict
     return [{"f": f, "ms": ms, "b": json.loads(b) if b else None, "p": json.loads(pl)} for f, ms, b, pl in rows]
 
 
+def all_frames(vdir: Path) -> list[dict]:
+    """Every analysed frame, in order (same shape as `window`)."""
+    db_path = vdir / "detections.sqlite"
+    if not db_path.exists():
+        raise VisionError("not_analyzed", "Este video todavía no está analizado.", "Analiza primero el video (balón y jugadores).", status=404)
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT frame, ms, ball, players FROM frames ORDER BY frame").fetchall()
+    finally:
+        con.close()
+    return [{"f": f, "ms": ms, "b": json.loads(b) if b else None, "p": json.loads(pl)} for f, ms, b, pl in rows]
+
+
 def ball_series(vdir: Path) -> list[tuple[int, list | None]]:
     con = sqlite3.connect(f"file:{vdir / 'detections.sqlite'}?mode=ro", uri=True)
     try:

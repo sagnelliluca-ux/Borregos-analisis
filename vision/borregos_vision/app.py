@@ -9,7 +9,8 @@ from pathlib import Path
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from . import CLASS_LABELS, CLASSES, VERSION, frames, gpu, labels, library_api, models, prelabel, roboflow, train
+from . import CLASS_LABELS, CLASSES, FAMILIES, VERSION, family_of, frames, gpu, labels, library_api, live, models, prelabel, roboflow, train
+from .actions import api as actions_api
 from .errors import VisionError
 from .jobs import Ctx, Jobs
 from .store import Paths, read_json, write_json
@@ -17,6 +18,7 @@ from .store import Paths, read_json, write_json
 
 def create_app(data_dir: str, token: str | None = None, videos_dir: str | None = None) -> FastAPI:
     p = Paths(data_dir).ensure()
+    models.migrate(p)  # backs the registry up first; the versions you already have keep working as before
     library = Path(videos_dir).resolve() if videos_dir else None
     app = FastAPI(title="Borregos Performance · visión", version=VERSION, docs_url=None, redoc_url=None)
 
@@ -57,10 +59,15 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     def h_download(c: Ctx):
         return models.download_base(p, c.params.get("keys") or ["ball", "player"], progress=c.progress, cancelled=c.cancelled)
 
+    def h_remap(c: Ctx):
+        q = c.params
+        return roboflow.apply_mapping(p, q["datasetId"], q.get("mapping") or {}, family=q.get("family"), split_mode=q.get("splitMode"),
+                                      progress=c.progress)
+
     jobs = Jobs(p, {
-        "extract": h_extract, "prelabel": h_prelabel, "import": h_import, "download": h_download,
+        "extract": h_extract, "prelabel": h_prelabel, "import": h_import, "download": h_download, "remap": h_remap,
         "train": lambda c: train.run(c, p), "evaluate": lambda c: train.evaluate(c, p),
-        **library_api.handlers(p, library),
+        **library_api.handlers(p, library), **actions_api.handlers(p, library),
     })
     app.state.jobs = jobs
     app.state.paths = p
@@ -89,6 +96,10 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
             "version": VERSION, "dataDir": str(p.root), "gpu": gpu.info(), "base": models.base_status(p),
             "active": models.get_version(p, active) if active else None, "labels": labels.summary(p),
             "queue": jobs.busy(), "classes": [{"index": i, "key": c, "label": CLASS_LABELS[c]} for i, c in enumerate(CLASSES)],
+            "families": [{"key": k, "label": f["label"], "classes": [{"index": i, "key": c, "label": f["labels"][c]} for i, c in enumerate(f["classes"])],
+                          "active": models.active_id(p, k), "defaults": {**train.DEFAULTS, **train.FAMILY_DEFAULTS.get(k, {}), "family": k}}
+                         for k, f in FAMILIES.items()],
+            "registry": models.registry(p), "live": bool(live.active(p)),
             "roboflowKey": (f"••••{key[-4:]}" if len(key) > 4 else "••••") if key else None,
             "defaults": train.DEFAULTS, "library": bool(library),
         }
@@ -182,7 +193,8 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     # ───────────── Datasets ─────────────
     @app.get("/datasets")
     def get_datasets():
-        return {"datasets": roboflow.list_datasets(p), "defaultRef": roboflow.DEFAULT_REF, "classes": list(CLASSES)}
+        return {"datasets": roboflow.list_datasets(p), "defaultRef": roboflow.DEFAULT_REF, "classes": list(CLASSES),
+                "familyClasses": {k: list(f["classes"]) for k, f in FAMILIES.items()}}
 
     @app.post("/datasets/roboflow")
     def import_roboflow(body: dict = Body(...)):
@@ -201,7 +213,17 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
 
     @app.put("/datasets/{did}/mapping")
     def put_mapping(did: str, body: dict = Body(...)):
-        return {"dataset": roboflow.apply_mapping(p, did, body.get("mapping") or {})}
+        fam = body.get("family")
+        if fam is not None:
+            family_of(str(fam))
+        mode = body.get("splitMode")
+        if mode is not None and mode not in ("agrupada", "autor"):
+            raise VisionError("bad_param", "División desconocida (agrupada o del autor).")
+        if roboflow.needs_split(p, did, mode):
+            # The grouped split has to be computed first (a minute for ~15 000 images): in the background.
+            q = {"datasetId": did, "mapping": body.get("mapping") or {}, "family": fam, "splitMode": mode}
+            return {"job": jobs.submit("remap", q, "Dividir el dataset por origen y similitud")}
+        return {"dataset": roboflow.apply_mapping(p, did, body.get("mapping") or {}, family=fam, split_mode=mode)}
 
     @app.delete("/datasets/{did}")
     def del_dataset(did: str):
@@ -213,7 +235,10 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     def post_train(body: dict = Body(default={})):
         q = train.validate(body)
         train.resolve_base(p, q)  # fail now, not in the queue
-        return {"job": jobs.submit("train", q, f"Entrenar YOLO11{q['size']} · {q['epochs']} épocas")}
+        check = train.precheck(p, q)  # never while «En vivo» is active; for actions, nvidia-smi must see the GPU
+        fam = "" if q["family"] == "deteccion" else f" · {family_of(q['family'])['label']}"
+        job = jobs.submit("train", q, f"Entrenar YOLO11{q['size']}{fam} · {q['epochs']} épocas")
+        return {"job": job, "gpuCheck": check}
 
     @app.post("/retrain")
     def post_retrain():
@@ -249,28 +274,30 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
         return {"ok": True}
 
     @app.get("/models")
-    def get_models():
-        return {"versions": models.list_versions(p), "active": models.active_id(p), "base": models.base_status(p)}
+    def get_models(family: str = "deteccion"):
+        family_of(family)
+        return {"versions": models.list_versions(p, family), "active": models.active_id(p, family), "base": models.base_status(p), "family": family}
 
     @app.post("/models/{vid}/activate")
-    def activate(vid: str):
-        return models.activate(p, vid)
+    def activate(vid: str, family: str = "deteccion"):
+        return models.activate(p, vid, family)
 
     @app.patch("/models/{vid}")
-    def patch_model(vid: str, body: dict = Body(...)):
-        return {"version": models.update_version(p, vid, {"note": str(body.get("note") or "")[:500]})}
+    def patch_model(vid: str, body: dict = Body(...), family: str = "deteccion"):
+        return {"version": models.update_version(p, vid, {"note": str(body.get("note") or "")[:500]}, family)}
 
     @app.delete("/models/{vid}")
-    def delete_model(vid: str):
-        models.delete_version(p, vid)
+    def delete_model(vid: str, family: str = "deteccion"):
+        models.delete_version(p, vid, family)
         return {"ok": True}
 
     @app.post("/models/evaluate")
     def evaluate(body: dict = Body(...)):
+        fam = str(body.get("family") or "deteccion")
         ids = [str(v) for v in body.get("versions") or []]
         for v in ids:
-            models.get_version(p, v)
-        return {"job": jobs.submit("evaluate", {"versions": ids, "buildId": body.get("buildId")}, f"Comparar {' · '.join(ids)}")}
+            models.get_version(p, v, fam)
+        return {"job": jobs.submit("evaluate", {"versions": ids, "buildId": body.get("buildId"), "family": fam}, f"Comparar {' · '.join(ids)}")}
 
     @app.post("/base-models/download")
     def download_base(body: dict = Body(default={})):
@@ -278,6 +305,7 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
         return {"job": jobs.submit("download", {"keys": keys}, "Descargar modelos base de Tobio")}
 
     app.include_router(library_api.router(p, jobs, library))
+    app.include_router(actions_api.router(p, jobs, library))
 
     @app.on_event("shutdown")
     def _stop():

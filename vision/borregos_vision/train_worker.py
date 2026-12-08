@@ -15,12 +15,12 @@ from borregos_vision import CLASSES
 from borregos_vision.errors import friendly
 
 
-def metrics_of(m) -> dict:
+def metrics_of(m, classes=CLASSES) -> dict:
     """Overall and per-class metrics from a DetMetrics object."""
     p, r, map50, mapx = (float(v) for v in m.box.mean_results())
     per = {}
     idx = [int(i) for i in getattr(m, "ap_class_index", [])]
-    for c, name in enumerate(CLASSES):
+    for c, name in enumerate(classes):
         if c in idx:
             cp, cr, c50, cx = (float(v) for v in m.class_result(idx.index(c))[:4])
             per[name] = {"precision": cp, "recall": cr, "map50": c50, "map": cx}
@@ -33,6 +33,7 @@ def main(run_dir: str) -> int:
     run = Path(run_dir)
     cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
     q = cfg["params"]
+    classes = tuple(cfg.get("classes") or CLASSES)
     out = open(run / "progress.jsonl", "a", encoding="utf-8")
 
     def emit(**e):
@@ -98,25 +99,28 @@ def main(run_dir: str) -> int:
                 pass
             val_loss = {k.split("/")[-1]: float(v) for k, v in mtr.items() if k.startswith("val/")}
             ball = None
+            per_class = {}
             try:
                 vm = trainer.validator.metrics
                 idx = [int(i) for i in vm.ap_class_index]
-                if 0 in idx:
-                    bp, br, b50, _ = (float(v) for v in vm.class_result(idx.index(0))[:4])
-                    ball = {"precision": bp, "recall": br, "map50": b50}
+                for c, name in enumerate(classes):
+                    if c in idx:
+                        cp, cr, c50, _ = (float(v) for v in vm.class_result(idx.index(c))[:4])
+                        per_class[name] = {"precision": cp, "recall": cr, "map50": c50}
+                ball = per_class.get("ball")
             except Exception:  # noqa: BLE001
                 pass
             emit(t="epoch", epoch=trainer.epoch + 1, epochs=trainer.epochs, loss=loss, valLoss=val_loss,
                  precision=float(mtr.get("metrics/precision(B)", 0)), recall=float(mtr.get("metrics/recall(B)", 0)),
                  map50=float(mtr.get("metrics/mAP50(B)", 0)), map=float(mtr.get("metrics/mAP50-95(B)", 0)),
-                 ball=ball, epochTime=round(dt, 1), eta=eta(trainer, 1.0) if trainer.epoch + 1 < trainer.epochs else 0,
+                 ball=ball, perClass=per_class, epochTime=round(dt, 1), eta=eta(trainer, 1.0) if trainer.epoch + 1 < trainer.epochs else 0,
                  gpuMemGb=round(torch.cuda.memory_reserved() / 2**30, 2) if torch.cuda.is_available() else None)
             if trainer.stop or trainer.epoch + 1 >= trainer.epochs:
                 state["final"] = True
                 emit(t="final_eval")
 
         def on_train_end(trainer):
-            res = metrics_of(trainer.validator.metrics)
+            res = metrics_of(trainer.validator.metrics, classes)
             try:
                 best_epoch = int(trainer.stopper.best_epoch)  # already 1-based (Ultralytics passes epoch + 1)
             except Exception:  # noqa: BLE001

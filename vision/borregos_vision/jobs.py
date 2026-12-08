@@ -1,7 +1,8 @@
 """Background jobs: a persistent queue with two lanes, one job at a time per lane.
 
-    gpu lane: train, evaluate, prelabel, analyze, bench   (never two GPU jobs at once: 8 GB is not enough)
-    io lane:  extract, import, download   (can run while a model trains)
+    gpu lane: train, evaluate, prelabel, analyze, bench, actions, poses, actions-eval   (never two GPU jobs at once:
+              8 GB is not enough)
+    io lane:  extract, import, download, engine-download, remap   (can run while a model trains)
 
 Jobs survive restarts in jobs.json: a job that was running when the service stopped is marked «interrupted»;
 an interrupted or cancelled training can be resumed from its last checkpoint.
@@ -20,7 +21,8 @@ from .errors import VisionError, friendly
 from .store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
 LANES = {"train": "gpu", "evaluate": "gpu", "prelabel": "gpu", "analyze": "gpu", "bench": "gpu",
-         "extract": "io", "import": "io", "download": "io"}
+         "actions": "gpu", "poses": "gpu", "actions-eval": "gpu",
+         "extract": "io", "import": "io", "download": "io", "engine-download": "io", "remap": "io"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FINISHED = ("done", "error", "canceled", "interrupted")
 

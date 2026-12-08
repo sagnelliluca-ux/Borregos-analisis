@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import CLASSES
+from . import family_of
 from .errors import VisionError
 from .labels import read_label_file
 from .store import Paths, read_json, write_json
@@ -25,19 +25,21 @@ def _val_bucket(key: str, seed: int) -> float:
 
 
 def build(p: Paths, build_id: str, *, include_own: bool = True, include_unreviewed: bool = False,
-          datasets: list[str] | None = None, val_ratio: float = 0.2, seed: int = 0) -> dict:
+          datasets: list[str] | None = None, val_ratio: float = 0.2, seed: int = 0, family: str = "deteccion") -> dict:
     val_ratio = min(0.5, max(0.05, float(val_ratio)))
+    classes = family_of(family)["classes"]
     train: list[str] = []
     val: list[str] = []
-    boxes = {c: 0 for c in CLASSES}
+    boxes = {c: 0 for c in classes}
     sources = {"own": 0, "imported": {}}
 
     def count(label: Path):
         for b in read_label_file(label):
-            if 0 <= b["c"] < len(CLASSES):
-                boxes[CLASSES[b["c"]]] += 1
+            if 0 <= b["c"] < len(classes):
+                boxes[classes[b["c"]]] += 1
 
-    if include_own:
+    # Own frames are labelled with the detection classes; actions are labelled as examples (see actions/examples.py).
+    if include_own and family == "deteccion":
         frames = (read_json(p.frames_index, {}) or {}).values()
         ok = {"reviewed"} | ({"prelabeled"} if include_unreviewed else set())
         groups: dict[str, list[str]] = {}
@@ -70,6 +72,9 @@ def build(p: Paths, build_id: str, *, include_own: bool = True, include_unreview
         meta = read_json(p.imported / did / "dataset.json")
         if not meta or not root.exists():
             raise VisionError("not_found", "Uno de los datasets elegidos ya no existe.")
+        if (meta.get("family") or "deteccion") != family:
+            raise VisionError("bad_param", f"El dataset «{meta.get('name')}» es de otra familia de modelos.",
+                              "Elige datasets de la misma familia que el modelo que vas a entrenar.")
         n = 0
         for split, out in (("train", train), ("val", val)):
             for img in sorted((root / split / "images").glob("*")):
@@ -88,9 +93,9 @@ def build(p: Paths, build_id: str, *, include_own: bool = True, include_unreview
     out.mkdir(parents=True, exist_ok=True)
     (out / "train.txt").write_text("\n".join(train) + "\n", encoding="utf-8")
     (out / "val.txt").write_text("\n".join(val) + "\n", encoding="utf-8")
-    data = {"path": out.as_posix(), "train": "train.txt", "val": "val.txt", "names": {i: c for i, c in enumerate(CLASSES)}}
+    data = {"path": out.as_posix(), "train": "train.txt", "val": "val.txt", "names": {i: c for i, c in enumerate(classes)}}
     (out / "data.yaml").write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    stats = {"id": build_id, "train": len(train), "val": len(val), "boxes": boxes, "sources": sources,
+    stats = {"id": build_id, "family": family, "train": len(train), "val": len(val), "boxes": boxes, "sources": sources,
              "valRatio": val_ratio, "includeUnreviewed": include_unreviewed}
     write_json(out / "build.json", stats)
     return stats

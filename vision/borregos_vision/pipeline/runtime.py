@@ -57,26 +57,38 @@ def resolve(p: Paths, version: str | None = None) -> tuple[str, str, int]:
 
 
 def load(p: Paths, version: str | None = None, *, half: bool | None = None) -> Loaded:
+    """The detection model (ball, player, net): the active version of the family «deteccion», or `version`."""
+    vid, sha, imgsz = resolve(p, version)
+
+    def class_map(names: dict[int, str]) -> dict[int, int]:
+        m = {k: CLASSES.index(v) for k, v in names.items() if v in CLASSES}
+        if "ball" not in names.values() and "volleyball" in names.values():  # tolerate a model trained as «volleyball»
+            m[[k for k, v in names.items() if v == "volleyball"][0]] = CLASSES.index("ball")
+        if not m:
+            raise VisionError("bad_model", f"La versión {vid} no detecta balón ni jugadores.", "Activa una versión entrenada con las clases balón y jugador.")
+        return m
+
+    return load_weights(vid, model_path(p, vid), sha, imgsz, class_map, half=half)
+
+
+def load_weights(name: str, path, sha: str, imgsz: int, class_map_of, *, half: bool | None = None, task: str | None = None) -> Loaded:
+    """Any Ultralytics model (the detection versions, an action detector, the pose model), cached by its SHA-256.
+    `class_map_of(names)` maps the model's class names to our class indices (and may refuse the model)."""
     from ultralytics import YOLO
 
-    vid, sha, imgsz = resolve(p, version)
     dev = gpu.device()
     half = (dev != "cpu") if half is None else (half and dev != "cpu")
-    key = (vid, sha, half)
+    key = (name, sha, half)
     with _LOCK:
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return _CACHE[key]
-        model = YOLO(str(model_path(p, vid)))
+        model = YOLO(str(path), task=task) if task else YOLO(str(path))
         names = {int(k): str(v).lower() for k, v in model.names.items()}
-        class_map = {k: CLASSES.index(v) for k, v in names.items() if v in CLASSES}
-        if "ball" not in names.values() and "volleyball" in names.values():  # tolerate a model trained as «volleyball»
-            class_map[[k for k, v in names.items() if v == "volleyball"][0]] = CLASSES.index("ball")
-        if not class_map:
-            raise VisionError("bad_model", f"La versión {vid} no detecta balón ni jugadores.", "Activa una versión entrenada con las clases balón y jugador.")
-        loaded = Loaded(vid, sha, imgsz, half, dev, model, class_map)
+        loaded = Loaded(name, sha, imgsz, half, dev, model, class_map_of(names))
         # Warm-up: the first CUDA inference allocates and compiles kernels; measuring it would distort timings.
-        predict(loaded, [np.zeros((imgsz, imgsz, 3), np.uint8)], imgsz=imgsz)
+        with loaded.lock:
+            model.predict([np.zeros((imgsz, imgsz, 3), np.uint8)], imgsz=imgsz, half=half, device=dev, verbose=False)
         _CACHE[key] = loaded
         while len(_CACHE) > MAX_LOADED:
             _CACHE.popitem(last=False)
