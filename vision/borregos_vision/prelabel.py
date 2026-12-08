@@ -14,10 +14,13 @@ from .store import Paths, read_json
 BATCH = 8
 
 
-def _detectors(p: Paths) -> tuple[list[tuple], str]:
+def _detectors(p: Paths, source: str = "auto") -> tuple[list[tuple], str]:
+    """source: 'auto' (active version, else Tobio), 'active' or 'tobio'."""
     from ultralytics import YOLO
 
-    vid = active_id(p)
+    vid = active_id(p) if source in ("auto", "active") else None
+    if source == "active" and not vid:
+        raise VisionError("no_model", "Todavía no hay una versión activa.", "Entrena una versión o usa los modelos de Tobio.")
     if vid:
         meta = get_version(p, vid)
         return [(YOLO(str(model_path(p, vid))), {c: c for c in CLASSES}, int(meta.get("params", {}).get("imgsz", 960)), 0.25)], vid
@@ -32,13 +35,13 @@ def _detectors(p: Paths) -> tuple[list[tuple], str]:
     return dets, "tobio"
 
 
-def run(p: Paths, ids: list[str] | None, *, overwrite: bool, progress, cancelled) -> dict:
+def run(p: Paths, ids: list[str] | None, *, overwrite: bool, progress, cancelled, source: str = "auto") -> dict:
     index = read_json(p.frames_index, {}) or {}
     allowed = {"new", "prelabeled"} if overwrite else {"new"}
     targets = [f for f in index.values() if f["status"] in allowed and (not ids or f["id"] in ids)]
     if not targets:
         return {"labelled": 0, "model": None}
-    dets, model_name = _detectors(p)
+    dets, model_name = _detectors(p, source)
     dev = gpu.device()
     done = 0
     try:

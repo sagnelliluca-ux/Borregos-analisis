@@ -168,6 +168,7 @@ const PATHS = {
   video: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h10a1.5 1.5 0 0 1 1.5 1.5v11A1.5 1.5 0 0 1 15 19H5a1.5 1.5 0 0 1-1.5-1.5zM16.5 10l4-2.5v9l-4-2.5',
   library: 'M4 4.5h4v15H4zM10 4.5h4v15h-4zM16 5.2l3.8-1 3.2 14.6-3.8 1z',
   record: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  scan: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M9 9h6v6H9z',
 } as const;
 export type IconName = keyof typeof PATHS;
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {

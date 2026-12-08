@@ -27,6 +27,8 @@ import { SystemPage } from './pages/SystemPage';
 import { AnalysisPage } from './pages/AnalysisPage';
 import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { DeviceVideoPage } from './pages/DeviceVideoPage';
+import { TrainingPage } from './pages/vision/TrainingPage';
+import { LabelEditor } from './pages/vision/LabelEditor';
 import './styles.css';
 
 applyTheme();
@@ -54,6 +56,8 @@ function Root() {
   if (!user) return <AuthPage />;
   // The match report is a printable sheet: no navigation chrome.
   if (/^\/matches\/[^/]+\/report/.test(location.pathname)) return <Routes><Route path="/matches/:id/report" element={<MatchReportPage />} /></Routes>;
+  // The label editor uses the whole screen (image as large as possible, keyboard first).
+  if (location.pathname.startsWith('/vision/label/')) return <Routes><Route path="/vision/label/:frameId" element={<LabelEditor />} /></Routes>;
   return (
     <SeasonProvider>
       <Routes>
@@ -69,6 +73,7 @@ function Root() {
           <Route path="videos" element={<VideoLibraryPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="system" element={<SystemPage />} />
+          <Route path="vision/training" element={<TrainingPage />} />
           <Route path="*" element={<div className="page"><h1>Página no encontrada</h1><Link className="link" to="/">Volver al inicio</Link></div>} />
         </Route>
       </Routes>

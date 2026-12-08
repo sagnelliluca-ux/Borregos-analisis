@@ -118,7 +118,7 @@ def main(run_dir: str) -> int:
         def on_train_end(trainer):
             res = metrics_of(trainer.validator.metrics)
             try:
-                best_epoch = int(trainer.stopper.best_epoch) + 1
+                best_epoch = int(trainer.stopper.best_epoch)  # already 1-based (Ultralytics passes epoch + 1)
             except Exception:  # noqa: BLE001
                 best_epoch = None
             final = {**res, "epochs": trainer.epoch + 1, "bestEpoch": best_epoch, "durationS": round(time.time() - state["t0"]),

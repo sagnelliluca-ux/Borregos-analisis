@@ -1,0 +1,133 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { chmodSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { installPlan, torchIndexFor, VisionManager } from '../src/lib/vision.js';
+import { buildApp } from '../src/app.js';
+import { createPool } from '../src/db.js';
+import { migrate } from '../src/migrate.js';
+import { Client, registerOrg, TEST_DB } from './helpers.js';
+
+describe('PyTorch index for the NVIDIA driver', () => {
+  it('picks the newest CUDA the driver supports, CPU otherwise', () => {
+    expect(torchIndexFor('581.57', 'NVIDIA GeForce RTX 4060 Laptop GPU').index).toBe('https://download.pytorch.org/whl/cu130');
+    expect(torchIndexFor('572.16', 'RTX').index).toMatch(/cu128$/);
+    expect(torchIndexFor('566.03', 'RTX').index).toMatch(/cu126$/);
+    const old = torchIndexFor('531.79', 'RTX');
+    expect(old.variant).toBe('cpu');
+    expect(old.label).toMatch(/actualízalo/);
+    expect(torchIndexFor(null, null).variant).toBe('cpu');
+    expect(torchIndexFor('581.57', 'RTX', 'cpu').variant).toBe('cpu');
+  });
+
+  it('builds the uv commands in order, PyTorch before the rest', () => {
+    const plan = installPlan({ uv: 'uv', venv: '/v', python: '/v/bin/python', appDir: '/app', torch: torchIndexFor('581.57', 'RTX') });
+    expect(plan.map((s) => s.key)).toEqual(['python', 'torch', 'deps', 'check']);
+    expect(plan[1]!.cmd).toEqual(['uv', 'pip', 'install', '--python', '/v/bin/python', 'torch==2.9.1', 'torchvision==0.24.1', '--index-url', 'https://download.pytorch.org/whl/cu130']);
+    expect(plan[2]!.cmd.slice(-2)).toEqual(['-r', path.join('/app', 'requirements.txt')]);
+  });
+});
+
+describe('module install (fake uv)', () => {
+  it('runs every step, records the result and becomes «stopped» (ready to start)', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'vision-'));
+    const uv = path.join(dir, 'uv');
+    // venv → creates a python that answers the final check; pip install → succeeds.
+    writeFileSync(uv, `#!/bin/sh
+echo "uv $*" >> "${dir}/calls.txt"
+if [ "$1" = "venv" ]; then
+  for last; do :; done
+  mkdir -p "$last/bin"
+  cat > "$last/bin/python" <<'EOS'
+#!/bin/sh
+echo '{"torch":"2.9.1","cuda":false,"ultralytics":"8.4.230"}'
+EOS
+  chmod +x "$last/bin/python"
+fi
+exit 0
+`);
+    chmodSync(uv, 0o755);
+    const prev = { UV: process.env.UV, VP: process.env.VISION_PYTHON };
+    process.env.UV = uv;
+    delete process.env.VISION_PYTHON;
+    try {
+      const vm = new VisionManager(path.join(dir, 'data'), { info() {}, warn() {} });
+      expect(vm.status().state).toBe('not_installed');
+      await vm.install();
+      for (let i = 0; i < 100 && vm.state === 'installing'; i++) await new Promise((r) => setTimeout(r, 50));
+      const s = vm.status();
+      expect(s.steps.map((x) => x.status)).toEqual(['done', 'done', 'done', 'done']);
+      expect(s.state).toBe('stopped');
+      expect(s.installed).toMatchObject({ torch: '2.9.1', ultralytics: '8.4.230', variant: 'cpu' });
+      expect(s.log).toContain('pip install');
+      expect(vm.python()).toBeTruthy();
+    } finally {
+      process.env.UV = prev.UV;
+      if (prev.VP) process.env.VISION_PYTHON = prev.VP;
+    }
+  });
+});
+
+describe('/api/vision routes', () => {
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let pool: ReturnType<typeof createPool>;
+  let c: Client;
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'vision-api-'));
+
+  beforeAll(async () => {
+    pool = createPool(TEST_DB);
+    await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    await migrate(pool, () => {});
+    app = await buildApp({ db: pool, jwtSecret: 'test-secret-test-secret-test-secret', databaseUrl: TEST_DB, dataDir });
+    c = await registerOrg(app);
+  });
+  afterAll(async () => { await app.close(); await pool.end(); });
+
+  it('needs a session, and the x-vision header to change anything', async () => {
+    const anon = new Client(app);
+    expect((await anon.get('/api/vision/module')).statusCode).toBe(401);
+    expect((await c.get('/api/vision/module')).data.state).toMatch(/not_installed|stopped/);
+    const r = await c.post('/api/vision/module/stop', {});
+    expect(r.statusCode).toBe(400);
+    expect(r.data.error).toMatch(/x-vision/);
+  });
+
+  it.skipIf(!process.env.VISION_PYTHON)('forwards to the Python service: status, upload, Videoteca link, errors', async () => {
+    const h = { cookie: c.cookie, 'x-vision': '1' };
+    const st = await app.inject({ method: 'GET', url: '/api/vision/status', headers: h });
+    expect(st.statusCode, st.body).toBe(200);
+    expect(st.json().classes.map((x: any) => x.key)).toEqual(['ball', 'player', 'net']);
+    // Python errors keep their shape (code, message, hint).
+    const bad = await app.inject({ method: 'POST', url: '/api/vision/train', headers: { ...h, 'content-type': 'application/json' }, payload: { imgsz: 1000 } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.message).toMatch(/múltiplo de 32/);
+    // Multipart upload streamed through.
+    // A 2-second clip made with the module's own OpenCV.
+    const vid = path.join(dataDir, 'clip.mp4');
+    execFileSync(process.env.VISION_PYTHON!, ['-c', `import cv2,numpy as np
+w=cv2.VideoWriter(${JSON.stringify(vid)},cv2.VideoWriter_fourcc(*'mp4v'),25,(320,192))
+for i in range(50): w.write(np.full((192,320,3),(40,140,60),np.uint8))
+w.release()`]);
+    {
+      const fd = new FormData();
+      fd.append('label', 'Prueba');
+      fd.append('file', new Blob([await import('node:fs').then((f) => f.readFileSync(vid))], { type: 'video/mp4' }), 'clip.mp4');
+      const req = new Request('http://x', { method: 'POST', body: fd });
+      const up = await app.inject({ method: 'POST', url: '/api/vision/videos', headers: { ...h, 'content-type': req.headers.get('content-type')! }, payload: Buffer.from(await req.arrayBuffer()) });
+      expect(up.statusCode, up.body).toBe(200);
+      expect(up.json().video.label).toBe('Prueba');
+      // A Videoteca video, linked by id (file stored as <data>/videos/<id>.bin).
+      const org = (await pool.query('SELECT org_id FROM users LIMIT 1')).rows[0].org_id;
+      const row = (await pool.query(`INSERT INTO videos (org_id, label, source, status, mime, file_name) VALUES ($1, 'Final', 'upload', 'ready', 'video/mp4', 'final.mp4') RETURNING id`, [org])).rows[0];
+      mkdirSync(path.join(dataDir, 'videos'), { recursive: true });
+      writeFileSync(path.join(dataDir, 'videos', `${row.id}.bin`), await import('node:fs').then((f) => f.readFileSync(vid)));
+      const link = await app.inject({ method: 'POST', url: '/api/vision/videos/from-library', headers: { ...h, 'content-type': 'application/json' }, payload: { videoId: row.id } });
+      expect(link.statusCode, link.body).toBe(200);
+      expect(link.json().video).toMatchObject({ label: 'Final', linked: true, libraryId: row.id });
+      const list = await app.inject({ method: 'GET', url: '/api/vision/videos', headers: h });
+      expect(list.json().videos).toHaveLength(2);
+    }
+    expect((await c.get('/api/vision/module')).data.state).toBe('running');
+  }, 120_000);
+});

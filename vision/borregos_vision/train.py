@@ -162,6 +162,8 @@ def run(ctx: Ctx, p: Paths) -> dict:
         offset = (run_dir / "progress.jsonl").stat().st_size
     try:
         while True:
+            if ctx.cancelled():  # also a cancel that arrived while the dataset was being built
+                kill_tree(proc)
             events, offset = _read_progress(run_dir / "progress.jsonl", offset)
             for e in events:
                 _apply(ctx, e)

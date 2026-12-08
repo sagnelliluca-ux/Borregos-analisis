@@ -30,7 +30,8 @@ def create_app(data_dir: str, token: str | None = None) -> FastAPI:
                               end_ms=q.get("endMs"), progress=c.progress, cancelled=c.cancelled)
 
     def h_prelabel(c: Ctx):
-        return prelabel.run(p, c.params.get("ids"), overwrite=bool(c.params.get("overwrite")), progress=c.progress, cancelled=c.cancelled)
+        return prelabel.run(p, c.params.get("ids"), overwrite=bool(c.params.get("overwrite")), progress=c.progress, cancelled=c.cancelled,
+                            source=str(c.params.get("source") or "auto"))
 
     def h_import(c: Ctx):
         q = c.params
@@ -170,7 +171,11 @@ def create_app(data_dir: str, token: str | None = None) -> FastAPI:
 
     @app.post("/prelabel")
     def post_prelabel(body: dict = Body(default={})):
-        return {"job": jobs.submit("prelabel", {"ids": body.get("ids"), "overwrite": bool(body.get("overwrite"))}, "Pre-etiquetar fotogramas")}
+        source = str(body.get("source") or "auto")
+        if source not in ("auto", "active", "tobio"):
+            raise VisionError("bad_request", "Modelo de pre-etiquetado desconocido.")
+        return {"job": jobs.submit("prelabel", {"ids": body.get("ids"), "overwrite": bool(body.get("overwrite")), "source": source},
+                                   "Pre-etiquetar fotogramas" + (" con Tobio" if source == "tobio" else ""))}
 
     # ───────────── Datasets ─────────────
     @app.get("/datasets")
