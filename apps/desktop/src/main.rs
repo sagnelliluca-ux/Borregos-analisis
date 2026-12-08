@@ -97,6 +97,8 @@ impl Running {
         let mon = monitor::global();
         mon.info("app", "Cerrando Borregos Performance");
         self.state.hub.close_all();
+        // The vision service (and a training it may be running) stops with the app.
+        rt.block_on(async { let _ = tokio::time::timeout(Duration::from_secs(10), self.state.vision.stop()).await; });
         if let Some(tx) = self.shutdown.lock().unwrap().take() { let _ = tx.send(()); }
         if let Some(h) = &self.https { h.graceful_shutdown(Some(Duration::from_secs(1))); }
         if let Some(task) = self.server_task.lock().unwrap().take() {
@@ -130,6 +132,7 @@ fn start(args: &Args, rt: &tokio::runtime::Runtime, gui: bool) -> (Arc<Running>,
     let state = Arc::new(server::AppState {
         db: Arc::new(Mutex::new(conn)), jwt_secret: secret, hub: Default::default(), streams: Default::default(),
         data_dir: dir.clone(), db_path, port: AtomicU16::new(0), https_port: AtomicU16::new(0), gui,
+        vision: server::vision::Vision::new(&dir),
     });
 
     // Bind on all interfaces so phones/iPads on the venue Wi-Fi can connect; fall back to any free port.

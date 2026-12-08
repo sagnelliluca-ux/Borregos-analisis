@@ -211,6 +211,8 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
     const v = await video(w, vid);
     await app.db.query('DELETE FROM videos WHERE id=$1', [vid]);
     await fs.rm(fileOf(vid), { force: true });
+    // Its vision results (detections, calibration) live next to it.
+    await fs.rm(path.join(videoDir, `${vid}.vision`), { recursive: true, force: true });
     log('info', 'video', `Video eliminado: «${v.label}» (los eventos del partido no cambian)`);
     return { ok: true };
   });

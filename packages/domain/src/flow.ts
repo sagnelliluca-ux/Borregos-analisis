@@ -22,8 +22,11 @@ const RECEPTION_AFTER_SERVE: Record<string, string[]> = {
   neutral: ['perfect', 'positive', 'negative'],
 };
 
-/** After an action that keeps the rally going, who plays next and with what. */
-function continuation(skill: string, evaluation: string, side: Side): { side: Side; skills: string[] } {
+/**
+ * After an action that keeps the rally going, who plays next and with what. This is the rally grammar: the live
+ * controller uses it to offer the next action, and the vision decoder (vision.ts) uses it to judge a sequence.
+ */
+export function continuation(skill: string, evaluation: string, side: Side): { side: Side; skills: string[] } {
   const same = side, opp = other(side);
   switch (skill) {
     case 'serve': return { side: opp, skills: ['reception'] };

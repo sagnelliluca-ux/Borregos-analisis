@@ -20,6 +20,8 @@ import { LiveHub } from './lib/hub.js';
 import { StreamManager } from './lib/stream.js';
 import systemRoutes from './routes/system.js';
 import videoRoutes from './routes/video.js';
+import visionRoutes from './routes/vision.js';
+import { VisionManager } from './lib/vision.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -106,6 +108,11 @@ export async function buildApp(opts: AppOptions) {
   await app.register(videoRoutes, { prefix: '/api', dataDir: opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data'), streams });
   // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
   await app.register(liveRoutes, { prefix: '/api/live', hub, streams });
+  // Vision module (Python service for training and computer vision): staff only, forwarded to 127.0.0.1.
+  const dataDir = opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data');
+  const vision = new VisionManager(dataDir, app.log);
+  app.addHook('onClose', async () => { await vision.stop(); });
+  await app.register(visionRoutes, { prefix: '/api/vision', vision, dataDir });
 
   if (opts.webDist && existsSync(opts.webDist)) {
     await app.register(fastifyStatic, { root: opts.webDist, wildcard: true });

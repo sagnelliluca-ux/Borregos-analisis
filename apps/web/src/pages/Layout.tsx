@@ -7,7 +7,7 @@ import { ROLE_ES } from '../lib/i18n';
 import { AppMark, Icon, type IconName } from '../components/ui';
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
-/** Grouped by area: the match, the squad, video, administration. */
+/** Grouped by area: the match, the squad, video, computer vision, administration. */
 const NAV: { label: string | null; items: NavItem[] }[] = [
   { label: null, items: [
     { to: '/', label: 'Inicio', icon: 'dashboard', end: true },
@@ -20,6 +20,9 @@ const NAV: { label: string | null; items: NavItem[] }[] = [
   { label: 'Video', items: [
     { to: '/analysis', label: 'Análisis de video', icon: 'video' },
     { to: '/videos', label: 'Videoteca', icon: 'library' },
+  ] },
+  { label: 'Visión', items: [
+    { to: '/vision/training', label: 'Entrenamiento', icon: 'scan' },
   ] },
   { label: 'Administración', items: [
     { to: '/system', label: 'Centro de control', icon: 'pulse' },

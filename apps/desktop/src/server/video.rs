@@ -237,6 +237,8 @@ async fn delete_video(State(s): State<St>, headers: HeaderMap, Path(id): Path<St
     let v = load_video(&s, &w, &id)?;
     db::lock(&s.db).execute("DELETE FROM videos WHERE id = ?1", [&id])?;
     let _ = tokio::fs::remove_file(file_of(&s, &id)).await;
+    // Its vision results (detections, calibration) live next to it.
+    let _ = tokio::fs::remove_dir_all(video_dir(&s).join(format!("{id}.vision"))).await;
     crate::monitor::global().info("video", &format!("Video eliminado: «{}» (los eventos del partido no cambian)", v["label"].as_str().unwrap_or("")));
     Ok(Json(json!({ "ok": true })))
 }
