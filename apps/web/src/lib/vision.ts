@@ -179,3 +179,81 @@ export const fmtEta = (s: number | null | undefined) => {
 export const fmt3 = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(3));
 export const isActive = (j: Job) => j.status === 'queued' || j.status === 'running';
 export const hintOf = (e: unknown): string | null => (e instanceof ApiError ? e.details?.hint ?? null : null);
+
+// ───────────── Videoteca analysis (detections, calibration, benchmark) ─────────────
+export type AnalysisState = 'none' | 'queued' | 'running' | 'done' | 'stale' | 'error';
+export interface AnalysisStatus {
+  videoId: string; state: AnalysisState; version: string | null; activeVersion: string | null; analyzedAt: string | null;
+  ballDetectedPct: number | null; fps: number | null; calibrated: boolean; jobId?: string;
+  progress?: { pct?: number; message?: string; fps?: number } | null; error?: { message: string; hint: string | null } | null;
+  lastError?: { message: string; hint: string | null } | null;
+}
+export interface Calibration { corners: [number, number][]; net: [number, number][]; source?: string; profileId?: string | null; profileName?: string | null; updatedAt?: string }
+export interface CameraProfile extends Calibration { id: string; name: string }
+export interface Analysis {
+  schemaVersion: number; videoId: string; status: string; label?: string;
+  model: { version: string; sha256: string; imgsz: number; half: boolean; device: string; backend: string };
+  params: Record<string, unknown>; video: { width: number; height: number; fps: number | null; durationMs: number | null; frames: number };
+  calibration: { present: boolean; source?: string | null; profileId?: string | null };
+  startedAt: string; finishedAt: string;
+  stats: {
+    frames: number; ballDetected: number; ballDetectedPct: number; ballFullFramePct: number; ballRoiRecovered: number; ballRoiPct: number;
+    ballInterpolated: number; ballInterpolatedPct: number; ballWithInterpolationPct: number; framesWithPlayersPct: number; avgPlayers: number; tracks: number;
+    gaps: { fromMs: number; toMs: number; frames: number }[]; gapCount: number; jumps: { ms: number }[]; jumpCount: number;
+  };
+  timing: { fps: number; seconds: number; decodeMs: number; inferMs: number; roiMs: number; roiCalls: number; roiHits: number; trackMs: number; writeMs: number };
+  validation: { framesCompared: number; tp: number; fp: number; fn: number; tn: number; precision: number | null; recall: number | null } | null;
+}
+/** One analysed frame: ball [cx, cy, w, h, conf, src] and players [[track, x1, y1, x2, y2, conf, courtX, courtY]] (normalised). */
+export interface DetFrame { f: number; ms: number; b: [number, number, number, number, number, 'det' | 'roi' | 'interp' | 'pred'] | null; p: [number, number, number, number, number, number, number | null, number | null][] }
+export interface BenchStage { key: string; label: string; ms: number; fps: number | null; preprocessMs?: number; inferenceMs?: number; postprocessMs?: number; playersPerFrame?: number }
+export interface BenchResult {
+  at: string; gpu: ServiceStatus['gpu'] & { cudaVersion?: string | null; capability?: string }; stages: BenchStage[]; notes: string[];
+  model?: Analysis['model']; video?: { videoId: string; width: number; height: number };
+  memory: { freeMb?: number; totalMb?: number; peakAllocatedMb?: number; reservedMb?: number }; memoryBefore?: BenchResult['memory'];
+  estimates: { liveFps: number; liveLatencyMs: number; videoFps: number };
+}
+
+export const libraryApi = {
+  analyses: (ids: string[]) => call<{ analyses: Record<string, AnalysisStatus>; activeVersion: string | null }>('GET', `/library/analyses?ids=${ids.map(encodeURIComponent).join(',')}`),
+  analyze: (id: string, label: string) => call<{ job: Job; existing?: boolean }>('POST', `/library/${id}/analyze`, { label }),
+  analysis: (id: string) => call<{ analysis: Analysis | null; status: AnalysisStatus; calibration: Calibration | null }>('GET', `/library/${id}/analysis`),
+  frames: (id: string, start: number, end: number) => call<{ frames: DetFrame[] }>('GET', `/library/${id}/frames?start=${Math.floor(start)}&end=${Math.ceil(end)}`),
+  calibration: (id: string) => call<{ calibration: Calibration | null }>('GET', `/library/${id}/calibration`),
+  saveCalibration: (id: string, c: Calibration) => call<{ calibration: Calibration }>('PUT', `/library/${id}/calibration`, c),
+  deleteCalibration: (id: string) => call<{ ok: true }>('DELETE', `/library/${id}/calibration`),
+  autoCalibration: (id: string, ms: number) => call<{ proposal: Calibration & { confidence: number } }>('POST', `/library/${id}/calibration/auto`, { ms }),
+  applyCamera: (id: string, profileId: string) => call<{ calibration: Calibration }>('POST', `/library/${id}/calibration/profile`, { profileId }),
+  cameras: () => call<{ cameras: CameraProfile[] }>('GET', '/cameras'),
+  saveCamera: (name: string, videoId: string) => call<{ camera: CameraProfile }>('POST', '/cameras', { name, videoId }),
+  deleteCamera: (id: string) => call<{ ok: true }>('DELETE', `/cameras/${id}`),
+  bench: (videoId?: string | null) => call<{ job: Job }>('POST', '/bench', { videoId: videoId || null }),
+  benchHistory: () => call<{ history: BenchResult[] }>('GET', '/bench'),
+};
+
+/** Image → court homography helpers for drawing the calibrated court on top of the video. */
+export function homography(src: [number, number][], dst: [number, number][]): number[] {
+  // Solves the 8 unknowns of H (h33 = 1) from 4 correspondences (Gaussian elimination with partial pivoting).
+  const A: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i]!, [u, v] = dst[i]!;
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let c = 0; c < 8; c++) {
+    let piv = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r]![c]!) > Math.abs(A[piv]![c]!)) piv = r;
+    [A[c], A[piv]] = [A[piv]!, A[c]!];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = A[r]![c]! / A[c]![c]!;
+      for (let k = c; k < 9; k++) A[r]![k]! -= f * A[c]![k]!;
+    }
+  }
+  return [...A.map((row, i) => row[8]! / row[i]!), 1];
+}
+export function applyH(h: number[], x: number, y: number): [number, number] {
+  const w = h[6]! * x + h[7]! * y + h[8]!;
+  return [(h[0]! * x + h[1]! * y + h[2]!) / w, (h[3]! * x + h[4]! * y + h[5]!) / w];
+}
+export const COURT_CORNERS: [number, number][] = [[0, 0], [9, 0], [9, 18], [0, 18]];

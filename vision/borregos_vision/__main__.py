@@ -18,8 +18,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=4319)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--token", default=os.environ.get("VISION_TOKEN"))
+    ap.add_argument("--videos-dir", default=os.environ.get("VISION_VIDEOS_DIR"), help="Videoteca folder (<id>.bin files)")
     a = ap.parse_args()
-    app = create_app(a.data_dir, a.token)
+    app = create_app(a.data_dir, a.token, a.videos_dir)
     uvicorn.run(app, host=a.host, port=a.port, log_level="warning", access_log=False)
 
 

@@ -68,20 +68,44 @@ export default async function visionRoutes(app: FastifyInstance, opts: { vision:
     return data;
   });
 
+  // ───────────── Videoteca videos: only the organisation's own ─────────────
+  const ownIds = async (orgId: string, ids: string[]) => {
+    const valid = ids.filter((i) => /^[A-Za-z0-9-]{1,64}$/.test(i));
+    if (!valid.length) return new Set<string>();
+    const { rows } = await app.db.query('SELECT id::text FROM videos WHERE org_id=$1 AND id::text = ANY($2::text[])', [orgId, valid]);
+    return new Set(rows.map((r: { id: string }) => r.id));
+  };
+
   // ───────────── Everything else → Python service ─────────────
   const forward = async (req: FastifyRequest, reply: FastifyReply) => {
+    let sub = req.url.replace(/^\/api\/vision/, '') || '/';
+    let jsonBody: string | null = null;
+    const u = new URL(sub, 'http://x');
+    if (u.pathname === '/library/analyses') {
+      const ids = (u.searchParams.get('ids') ?? '').split(',').filter(Boolean);
+      const own = await ownIds(req.user_.orgId, ids);
+      u.searchParams.set('ids', ids.filter((i) => own.has(i)).join(','));
+      sub = u.pathname + u.search;
+    } else if (u.pathname.startsWith('/library/')) {
+      const id = decodeURIComponent(u.pathname.split('/')[2] ?? '');
+      if (!(await ownIds(req.user_.orgId, [id])).has(id)) throw new HttpError(404, 'Video no encontrado');
+    } else if ((u.pathname === '/bench' || u.pathname === '/cameras') && req.method === 'POST') {
+      const b = await json(req);
+      if (b.videoId && !(await ownIds(req.user_.orgId, [String(b.videoId)])).has(String(b.videoId))) throw new HttpError(404, 'Video no encontrado');
+      jsonBody = JSON.stringify(b);
+    }
     try { await vm.ensure(); } catch (e: any) { throw new HttpError(e.statusCode ?? 503, e.message); }
-    const sub = req.url.replace(/^\/api\/vision/, '') || '/';
     const headers: Record<string, string> = { 'x-vision-token': vm.token };
-    for (const h of ['content-type', 'content-length']) if (req.headers[h]) headers[h] = String(req.headers[h]);
+    for (const h of ['content-type', 'content-length']) if (req.headers[h] && jsonBody == null) headers[h] = String(req.headers[h]);
+    if (jsonBody != null) headers['content-type'] = 'application/json';
     const hasBody = !['GET', 'HEAD'].includes(req.method);
     let r: Response;
     try {
       r = await fetch(vm.url(sub), {
         method: req.method, headers,
-        body: hasBody ? (Readable.toWeb(req.raw) as unknown as BodyInit) : undefined,
+        body: jsonBody ?? (hasBody ? (Readable.toWeb(req.raw) as unknown as BodyInit) : undefined),
         // @ts-expect-error Node's fetch needs this to stream a request body
-        duplex: hasBody ? 'half' : undefined,
+        duplex: hasBody && jsonBody == null ? 'half' : undefined,
       });
     } catch {
       throw new HttpError(503, 'El módulo de visión no responde. Reinícialo en Visión → Entrenamiento → Módulo.');

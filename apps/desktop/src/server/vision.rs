@@ -20,6 +20,8 @@ use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, sync::Mutex};
 
 static APP: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../vision/borregos_vision");
+/// Tobio's code (unmodified), used for the automatic court-corner proposal: same relative layout as the repository.
+static TOBIO: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../vision/third_party/tobio/app/backend");
 const REQUIREMENTS: &str = include_str!("../../../../vision/requirements.txt");
 pub const TORCH: &str = "2.9.1";
 pub const TORCHVISION: &str = "0.24.1";
@@ -72,6 +74,8 @@ struct Inner {
 pub struct Vision {
     root: PathBuf,
     runtime: PathBuf,
+    /// Videoteca folder (<id>.bin): the service analyses those files and writes <id>.vision/ next to them.
+    videos: PathBuf,
     token: String,
     inner: Mutex<Inner>,
     client: Client<HttpConnector, Body>,
@@ -84,7 +88,7 @@ impl Vision {
         let _ = std::fs::create_dir_all(&runtime);
         let token = format!("{}{}", crate::db::new_id(), crate::db::new_id()).replace('-', "");
         let v = Vision {
-            root, runtime, token,
+            root, runtime, token, videos: data_dir.join("videos"),
             inner: Mutex::new(Inner { state: "not_installed", error: None, steps: vec![], torch: None, child: None, port: 0 }),
             client: Client::builder(TokioExecutor::new()).build_http(),
         };
@@ -125,6 +129,10 @@ impl Vision {
         }
         std::fs::create_dir_all(&pkg)?;
         walk(&APP, &pkg)?;
+        let tobio = dir.join("third_party").join("tobio").join("app").join("backend");
+        let _ = std::fs::remove_dir_all(&tobio);
+        std::fs::create_dir_all(&tobio)?;
+        walk(&TOBIO, &tobio)?;
         std::fs::write(dir.join("requirements.txt"), REQUIREMENTS)
     }
 
@@ -286,7 +294,7 @@ impl Vision {
             Some(old) => std::env::join_paths([self.app_dir().into_os_string(), old]).unwrap_or_default(),
             None => self.app_dir().into_os_string(),
         };
-        cmd.args(["-m", "borregos_vision", "--data-dir"]).arg(&self.root).args(["--port", &port.to_string()])
+        cmd.args(["-m", "borregos_vision", "--data-dir"]).arg(&self.root).args(["--port", &port.to_string()]).arg("--videos-dir").arg(&self.videos)
             .current_dir(&self.root).env("VISION_TOKEN", &self.token).env("PYTHONPATH", pythonpath).env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
         #[cfg(windows)]
@@ -441,11 +449,41 @@ async fn from_library(State(s): State<St>, u: User, headers: HeaderMap, b: Bytes
     Ok(relay(r))
 }
 
+/// Which of these Videoteca ids belong to the user's organisation.
+fn own_ids(s: &St, org: &str, ids: &[String]) -> std::collections::HashSet<String> {
+    let c = crate::db::lock(&s.db);
+    ids.iter().filter(|i| !i.is_empty() && i.len() <= 64 && i.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
+        .filter(|i| c.query_row("SELECT 1 FROM videos WHERE id=?1 AND org_id=?2", [i.as_str(), org], |_| Ok(())).is_ok())
+        .cloned().collect()
+}
+
 async fn forward(State(s): State<St>, u: User, req: Request) -> ApiResult<Response> {
     guard(&u, req.method(), req.headers())?;
+    let pq = req.uri().path_and_query().map(|x| x.as_str()).unwrap_or("/").to_string();
+    let mut sub = pq.strip_prefix("/api/vision").unwrap_or(&pq).to_string();
+    let (path, query) = sub.split_once('?').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((sub.clone(), String::new()));
+    // Videoteca videos: only the organisation's own.
+    if path == "/library/analyses" {
+        let ids: Vec<String> = query.split('&').find_map(|kv| kv.strip_prefix("ids=")).unwrap_or("").split(',').map(String::from).collect();
+        let own = own_ids(&s, &u.org_id, &ids);
+        sub = format!("{path}?ids={}", ids.into_iter().filter(|i| own.contains(i)).collect::<Vec<_>>().join(","));
+    } else if let Some(rest) = path.strip_prefix("/library/") {
+        let id = rest.split('/').next().unwrap_or("").to_string();
+        if own_ids(&s, &u.org_id, &[id.clone()]).is_empty() { return Err(ApiError::new(404, "Video no encontrado")); }
+    } else if (path == "/bench" || path == "/cameras") && req.method() == Method::POST {
+        let (_, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, 1 << 20).await.map_err(|_| ApiError::new(400, "Datos no válidos"))?;
+        let v = super::body(&bytes)?;
+        if let Some(id) = v["videoId"].as_str() {
+            if own_ids(&s, &u.org_id, &[id.to_string()]).is_empty() { return Err(ApiError::new(404, "Video no encontrado")); }
+        }
+        let port = s.vision.ensure().await?;
+        let out = hyper::Request::post(format!("http://127.0.0.1:{port}{sub}")).header(header::CONTENT_TYPE, "application/json")
+            .header("x-vision-token", &s.vision.token).body(Body::from(v.to_string())).expect("req");
+        let r = s.vision.client.request(out).await.map_err(|_| ApiError::new(503, "El módulo de visión no responde"))?;
+        return Ok(relay(r));
+    }
     let port = s.vision.ensure().await?;
-    let pq = req.uri().path_and_query().map(|x| x.as_str()).unwrap_or("/");
-    let sub = pq.strip_prefix("/api/vision").unwrap_or(pq);
     let mut b = hyper::Request::builder().method(req.method().clone()).uri(format!("http://127.0.0.1:{port}{sub}")).header("x-vision-token", &s.vision.token);
     for h in [header::CONTENT_TYPE, header::CONTENT_LENGTH] {
         if let Some(v) = req.headers().get(&h) { b = b.header(h, v.clone()); }
@@ -491,6 +529,10 @@ mod tests {
         for f in ["__init__.py", "__main__.py", "app.py", "train.py", "train_worker.py", "jobs.py", "frames.py", "labels.py", "dataset.py", "roboflow.py", "models.py", "prelabel.py", "store.py", "gpu.py", "errors.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
-        assert!(REQUIREMENTS.contains("ultralytics=="));
+        assert!(REQUIREMENTS.contains("ultralytics==") && REQUIREMENTS.contains("lap"));
+        for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py"] {
+            assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
+        }
+        assert!(TOBIO.get_file("services/court_estimator.py").is_some());
     }
 }

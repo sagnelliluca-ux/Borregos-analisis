@@ -9,14 +9,15 @@ from pathlib import Path
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from . import CLASS_LABELS, CLASSES, VERSION, frames, gpu, labels, models, prelabel, roboflow, train
+from . import CLASS_LABELS, CLASSES, VERSION, frames, gpu, labels, library_api, models, prelabel, roboflow, train
 from .errors import VisionError
 from .jobs import Ctx, Jobs
 from .store import Paths, read_json, write_json
 
 
-def create_app(data_dir: str, token: str | None = None) -> FastAPI:
+def create_app(data_dir: str, token: str | None = None, videos_dir: str | None = None) -> FastAPI:
     p = Paths(data_dir).ensure()
+    library = Path(videos_dir).resolve() if videos_dir else None
     app = FastAPI(title="Borregos Performance · visión", version=VERSION, docs_url=None, redoc_url=None)
 
     def settings() -> dict:
@@ -59,6 +60,7 @@ def create_app(data_dir: str, token: str | None = None) -> FastAPI:
     jobs = Jobs(p, {
         "extract": h_extract, "prelabel": h_prelabel, "import": h_import, "download": h_download,
         "train": lambda c: train.run(c, p), "evaluate": lambda c: train.evaluate(c, p),
+        **library_api.handlers(p, library),
     })
     app.state.jobs = jobs
     app.state.paths = p
@@ -88,7 +90,7 @@ def create_app(data_dir: str, token: str | None = None) -> FastAPI:
             "active": models.get_version(p, active) if active else None, "labels": labels.summary(p),
             "queue": jobs.busy(), "classes": [{"index": i, "key": c, "label": CLASS_LABELS[c]} for i, c in enumerate(CLASSES)],
             "roboflowKey": (f"••••{key[-4:]}" if len(key) > 4 else "••••") if key else None,
-            "defaults": train.DEFAULTS,
+            "defaults": train.DEFAULTS, "library": bool(library),
         }
 
     @app.put("/settings")
@@ -274,6 +276,8 @@ def create_app(data_dir: str, token: str | None = None) -> FastAPI:
     def download_base(body: dict = Body(default={})):
         keys = body.get("keys") or ["ball", "player"]
         return {"job": jobs.submit("download", {"keys": keys}, "Descargar modelos base de Tobio")}
+
+    app.include_router(library_api.router(p, jobs, library))
 
     @app.on_event("shutdown")
     def _stop():

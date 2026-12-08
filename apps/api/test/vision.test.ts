@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chmodSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -127,6 +127,23 @@ w.release()`]);
       expect(link.json().video).toMatchObject({ label: 'Final', linked: true, libraryId: row.id });
       const list = await app.inject({ method: 'GET', url: '/api/vision/videos', headers: h });
       expect(list.json().videos).toHaveLength(2);
+
+      // Videoteca analysis routes: the service sees the Videoteca folder; other organisations see nothing.
+      const st = await app.inject({ method: 'GET', url: `/api/vision/library/analyses?ids=${row.id}`, headers: h });
+      expect(st.json().analyses[row.id].state).toBe('none');
+      const cal = await app.inject({ method: 'PUT', url: `/api/vision/library/${row.id}/calibration`, headers: { ...h, 'content-type': 'application/json' },
+        payload: { corners: [[0.27, 0.45], [0.77, 0.45], [0.93, 0.9], [0.11, 0.9]] } });
+      expect(cal.statusCode, cal.body).toBe(200);
+      const other = await registerOrg(app, 'other@club.test', 'Otro club');
+      const oh = { cookie: other.cookie, 'x-vision': '1' };
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/calibration`, headers: oh })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/analyses?ids=${row.id}`, headers: oh })).json().analyses).toEqual({});
+      expect((await app.inject({ method: 'POST', url: '/api/vision/bench', headers: { ...oh, 'content-type': 'application/json' }, payload: { videoId: row.id } })).statusCode).toBe(404);
+      // Deleting the video deletes its .vision folder too.
+      expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`, 'calibration.json'))).toBe(true);
+      const del = await app.inject({ method: 'DELETE', url: `/api/videos/${row.id}`, headers: { cookie: c.cookie } });
+      expect(del.statusCode, del.body).toBe(200);
+      expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`))).toBe(false);
     }
     expect((await c.get('/api/vision/module')).data.state).toBe('running');
   }, 120_000);

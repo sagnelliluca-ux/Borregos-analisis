@@ -29,6 +29,7 @@ import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { DeviceVideoPage } from './pages/DeviceVideoPage';
 import { TrainingPage } from './pages/vision/TrainingPage';
 import { LabelEditor } from './pages/vision/LabelEditor';
+import { VisionPlayerPage } from './pages/vision/VisionPlayerPage';
 import './styles.css';
 
 applyTheme();
@@ -71,6 +72,7 @@ function Root() {
           <Route path="matches/:id/live" element={<LiveMatchPage />} />
           <Route path="analysis" element={<AnalysisPage />} />
           <Route path="videos" element={<VideoLibraryPage />} />
+          <Route path="videos/:id/vision" element={<VisionPlayerPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="system" element={<SystemPage />} />
           <Route path="vision/training" element={<TrainingPage />} />

@@ -5,10 +5,12 @@ detectors (there is no net detector until the first own model). Reviewed frames 
 """
 from __future__ import annotations
 
+import cv2
+
 from . import CLASSES, gpu
 from .errors import VisionError
 from .labels import set_labels
-from .models import BASE_MODELS, active_id, base_path, get_version, model_path
+from .models import BASE_MODELS, active_id, base_path
 from .store import Paths, read_json
 
 BATCH = 8
@@ -22,8 +24,9 @@ def _detectors(p: Paths, source: str = "auto") -> tuple[list[tuple], str]:
     if source == "active" and not vid:
         raise VisionError("no_model", "Todavía no hay una versión activa.", "Entrena una versión o usa los modelos de Tobio.")
     if vid:
-        meta = get_version(p, vid)
-        return [(YOLO(str(model_path(p, vid))), {c: c for c in CLASSES}, int(meta.get("params", {}).get("imgsz", 960)), 0.25)], vid
+        # The same loaded model as the Videoteca analysis and the live mode (one loader, kept in memory).
+        from .pipeline import runtime
+        return [runtime.load(p, vid)], vid
     dets = []
     for key, imgsz, conf in (("ball", 1280, 0.2), ("player", 640, 0.3)):
         path = base_path(p, key)
@@ -51,7 +54,17 @@ def run(p: Paths, ids: list[str] | None, *, overwrite: bool, progress, cancelled
             chunk = targets[i:i + BATCH]
             files = [str(p.own_images / f"{f['id']}.jpg") for f in chunk]
             boxes: dict[str, list[dict]] = {f["id"]: [] for f in chunk}
-            for model, mapping, imgsz, conf in dets:
+            for det in dets:
+                if not isinstance(det, tuple):  # the active version, through the shared runtime
+                    from .pipeline import runtime
+                    imgs = [cv2.imread(fp) for fp in files]
+                    found, _ = runtime.predict(det, imgs, conf=0.25)
+                    for f, img, (xyxy, _, cl) in zip(chunk, imgs, found):
+                        hh, ww = img.shape[:2]
+                        for (x1, y1, x2, y2), c in zip(xyxy.tolist(), cl.tolist()):
+                            boxes[f["id"]].append({"c": int(c), "x": x1 / ww, "y": y1 / hh, "w": (x2 - x1) / ww, "h": (y2 - y1) / hh})
+                    continue
+                model, mapping, imgsz, conf = det
                 names = {int(k): str(v).lower() for k, v in model.names.items()}
                 for f, res in zip(chunk, model.predict(files, imgsz=imgsz, conf=conf, device=dev, verbose=False)):
                     for (x1, y1, x2, y2), c in zip(res.boxes.xyxyn.tolist(), res.boxes.cls.tolist()):
@@ -63,6 +76,6 @@ def run(p: Paths, ids: list[str] | None, *, overwrite: bool, progress, cancelled
             done += len(chunk)
             progress(done / len(targets), f"{done} de {len(targets)} fotogramas")
     finally:
-        del dets
+        del dets  # Tobio's models are freed; the active version stays loaded in the shared runtime
         gpu.free_memory()
     return {"labelled": done, "model": model_name}

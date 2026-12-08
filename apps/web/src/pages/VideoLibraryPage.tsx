@@ -6,6 +6,8 @@ import { useAuth } from '../lib/auth';
 import { useSeason } from '../lib/season';
 import { fmtMs, readDuration, uploadChunks, videoApi, type VideoInfo } from '../lib/video/api';
 import { ErrorAlert, Field, Modal, PageHeader, RowMenu, Segmented } from '../components/ui';
+import { AnalysisCell, analyzeMany, useLibraryAnalyses, useVisionReady } from '../components/vision/LibraryVision';
+import { VisionAlert } from '../components/vision/common';
 
 interface MatchRow { id: string; scheduledAt: string; competition: string | null; status: string; homeName: string; awayName: string }
 const SOURCE: Record<VideoInfo['source'], string> = { upload: 'Archivo', recording: 'Grabación en vivo', url: 'Enlace' };
@@ -42,6 +44,13 @@ export function VideoLibraryPage() {
     return [...bySeason.entries()];
   }, [list]);
   const clipCount = (videoId: string) => clips.data?.clips.filter((c) => c.videoId === videoId).length ?? 0;
+  // Detection with the active vision model (Visión → Entrenamiento): status per video, batch analysis.
+  const visionReady = useVisionReady();
+  const analyzable = (v: VideoInfo) => v.status === 'ready' && v.source !== 'url';
+  const analyses = useLibraryAnalyses(list.filter(analyzable).map((v) => v.id), visionReady);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [visionErr, setVisionErr] = useState<unknown>(null);
+  const pickedVideos = list.filter((v) => picked.includes(v.id) && analyzable(v));
   const del = async (v: VideoInfo) => {
     if (!confirm(`¿Eliminar el video “${v.label}”? Las acciones registradas no se borran; sus clips sí.`)) return;
     setErr(null);
@@ -62,6 +71,18 @@ export function VideoLibraryPage() {
           {canEdit && <button className="btn btn-primary" onClick={() => setAdding(true)}>Añadir video</button>}
         </>} />
       <ErrorAlert error={err ?? videos.error} />
+      <VisionAlert error={visionErr} />
+      {visionReady && canEdit && pickedVideos.length > 0 && (
+        <div className="panel batch-bar" data-testid="batch-bar">
+          <span><b>{pickedVideos.length}</b> {pickedVideos.length === 1 ? 'video seleccionado' : 'videos seleccionados'}</span>
+          <div className="spacer" />
+          <button className="btn btn-sm btn-ghost" onClick={() => setPicked([])}>Quitar selección</button>
+          <button className="btn btn-sm btn-primary" data-testid="analyze-selected" onClick={async () => {
+            setVisionErr(null);
+            try { await analyzeMany(pickedVideos.map((v) => ({ id: v.id, label: v.label }))); setPicked([]); void analyses.refetch(); } catch (e) { setVisionErr(e); }
+          }}>Analizar seleccionados</button>
+        </div>
+      )}
       <div className="row-wrap" style={{ marginBottom: 16 }}>
         <input className="input" style={{ maxWidth: 280 }} placeholder="Buscar equipo, rival, competición…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar videos" />
         <select className="input" style={{ maxWidth: 200 }} value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Temporada">
@@ -89,11 +110,13 @@ export function VideoLibraryPage() {
                     <span style={{ flex: 1 }} />
                     <Link className="btn btn-sm btn-primary" to={`/analysis?match=${m.matchId}`}>Analizar</Link>
                   </div>
-                  <table className="table">
-                    <thead><tr><th>Video</th><th>Fuente</th><th>Duración</th><th>Tamaño</th><th>Sincronía</th><th>Clips</th><th>Estado</th><th /></tr></thead>
+                  <div className="table-wrap"><table className="table">
+                    <thead><tr>{visionReady && canEdit && <th aria-label="Seleccionar" />}<th>Video</th><th>Fuente</th><th>Duración</th><th>Tamaño</th><th>Sincronía</th><th>Clips</th><th>Estado</th>{visionReady && <th>Detección</th>}<th /></tr></thead>
                     <tbody>
                       {vs.map((v) => (
                         <tr key={v.id} data-testid="video-row">
+                          {visionReady && canEdit && <td>{analyzable(v) && <input type="checkbox" aria-label={`Seleccionar ${v.label}`} checked={picked.includes(v.id)}
+                            onChange={(e) => setPicked(e.target.checked ? [...picked, v.id] : picked.filter((x) => x !== v.id))} />}</td>}
                           <td><b>{v.label}</b><div className="faint" style={{ fontSize: 12 }}>{v.fileName}</div></td>
                           <td>{SOURCE[v.source]}</td>
                           <td className="num">{v.durationMs ? fmtMs(v.durationMs) : '—'}</td>
@@ -101,6 +124,7 @@ export function VideoLibraryPage() {
                           <td>{v.originMs != null ? 'Automática' : v.syncPoints.length ? `${v.syncPoints.length} anclas` : <span className="badge badge-warning">Pendiente</span>}</td>
                           <td className="num">{clipCount(v.id)}</td>
                           <td><span className={`badge ${v.status === 'ready' ? 'badge-success' : v.status === 'error' ? '' : 'badge-warning'}`}>{STATUS[v.status]}</span></td>
+                          {visionReady && <td><AnalysisCell videoId={v.id} label={v.label} status={analyses.data?.analyses[v.id]} analyzable={analyzable(v)} canEdit={canEdit} onError={setVisionErr} /></td>}
                           <td className="right" style={{ whiteSpace: 'nowrap' }}>
                             {v.status === 'ready' && <Link className="btn btn-sm" to={`/analysis?match=${v.matchId}&video=${v.id}`}>Ver</Link>}
                             {canEdit && <RowMenu label="Más acciones" items={[
@@ -111,7 +135,7 @@ export function VideoLibraryPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></div>
                 </div>
               );
             })}

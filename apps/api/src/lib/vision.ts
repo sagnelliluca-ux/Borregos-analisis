@@ -49,6 +49,8 @@ export class VisionManager {
   readonly root: string;
   readonly runtime: string;
   readonly appDir: string;
+  /** Videoteca folder (<id>.bin): the service analyses those files and writes <id>.vision/ next to them. */
+  readonly videosDir: string;
   private proc: ChildProcess | null = null;
   private starting: Promise<void> | null = null;
   state: ModuleState;
@@ -62,6 +64,7 @@ export class VisionManager {
     this.root = path.join(dataDir, 'vision');
     this.runtime = path.join(this.root, 'runtime');
     this.appDir = process.env.VISION_APP_DIR ?? path.resolve(here, '../../../../vision');
+    this.videosDir = path.join(dataDir, 'videos');
     mkdirSync(this.runtime, { recursive: true });
     this.state = this.python() ? 'stopped' : 'not_installed';
   }
@@ -142,7 +145,7 @@ export class VisionManager {
       this.state = 'starting';
       this.error = null;
       this.port = await freePort();
-      const child = spawn(py, ['-m', 'borregos_vision', '--data-dir', this.root, '--port', String(this.port)], {
+      const child = spawn(py, ['-m', 'borregos_vision', '--data-dir', this.root, '--port', String(this.port), '--videos-dir', this.videosDir], {
         cwd: this.root,
         env: { ...process.env, VISION_TOKEN: this.token, PYTHONPATH: [this.appDir, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
