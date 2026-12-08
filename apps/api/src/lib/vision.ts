@@ -6,7 +6,7 @@
  * starts the service on 127.0.0.1 with a random token the first time it is needed, and stops it on shutdown.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -128,7 +128,8 @@ export class VisionManager {
         this.steps[i]!.status = 'done';
         if (s.key === 'check') {
           const info = JSON.parse(r.out.trim().split('\n').pop() || '{}');
-          writeFileSync(path.join(this.runtime, 'installed.json'), JSON.stringify({ ...info, at: new Date().toISOString(), variant: this.torch!.variant, index: this.torch!.index }, null, 1));
+          const requirementsSha = createHash('sha256').update(readFileSync(path.join(this.appDir, 'requirements.txt'))).digest('hex');
+          writeFileSync(path.join(this.runtime, 'installed.json'), JSON.stringify({ ...info, at: new Date().toISOString(), variant: this.torch!.variant, index: this.torch!.index, requirementsSha }, null, 1));
         }
       }
       this.state = 'stopped';
@@ -144,6 +145,7 @@ export class VisionManager {
     this.starting = (async () => {
       this.state = 'starting';
       this.error = null;
+      await this.syncRequirements();
       this.port = await freePort();
       const child = spawn(py, ['-m', 'borregos_vision', '--data-dir', this.root, '--port', String(this.port), '--videos-dir', this.videosDir], {
         cwd: this.root,
@@ -175,6 +177,20 @@ export class VisionManager {
       throw Object.assign(new Error('El módulo de visión tardó demasiado en arrancar.'), { statusCode: 503 });
     })().finally(() => { this.starting = null; });
     return this.starting;
+  }
+
+  /** A newer app may need packages the installed environment lacks (e.g. `lap`): install what changed. */
+  private async syncRequirements() {
+    if (process.env.VISION_PYTHON) return;
+    const file = path.join(this.runtime, 'installed.json');
+    let rec: Record<string, unknown> = {};
+    try { rec = JSON.parse(readFileSync(file, 'utf8')); } catch { return; }
+    const sha = createHash('sha256').update(readFileSync(path.join(this.appDir, 'requirements.txt'))).digest('hex');
+    if (rec.requirementsSha === sha) return;
+    appendFileSync(this.logFile(), `\nActualizando dependencias del módulo ${new Date().toISOString()}\n`);
+    const r = await run([process.env.UV || 'uv', 'pip', 'install', '--python', this.venvPython(), '-r', path.join(this.appDir, 'requirements.txt')], (c) => appendFileSync(this.logFile(), c)).catch(() => null);
+    if (r?.ok) writeFileSync(file, JSON.stringify({ ...rec, requirementsSha: sha }, null, 1));
+    else this.log.warn('No se pudieron actualizar las dependencias del módulo de visión');
   }
 
   url(p: string) { return `http://127.0.0.1:${this.port}${p}`; }

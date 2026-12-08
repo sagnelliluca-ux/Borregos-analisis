@@ -263,6 +263,8 @@ impl Vision {
                         rec.insert("at".into(), json!(chrono::Utc::now().to_rfc3339()));
                         rec.insert("variant".into(), torch["variant"].clone());
                         rec.insert("index".into(), torch["index"].clone());
+                        let d = ring::digest::digest(&ring::digest::SHA256, REQUIREMENTS.as_bytes());
+                        rec.insert("requirementsSha".into(), json!(d.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>()));
                         let _ = std::fs::write(self.runtime.join("installed.json"), serde_json::to_string_pretty(&Value::Object(rec)).unwrap_or_default());
                     }
                 }
@@ -274,6 +276,29 @@ impl Vision {
         }
         let mut g = self.inner.lock().await;
         g.state = "stopped";
+    }
+
+    /// A newer .exe may need packages the installed environment lacks (e.g. `lap` for ByteTrack): install
+    /// what changed, quickly, instead of asking for a full reinstall. Skipped for external environments.
+    async fn sync_requirements(&self) {
+        if self.external() { return; }
+        let digest = ring::digest::digest(&ring::digest::SHA256, REQUIREMENTS.as_bytes());
+        let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let path = self.runtime.join("installed.json");
+        let mut rec: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
+        if rec["requirementsSha"].as_str() == Some(hex.as_str()) { return; }
+        let Ok(uv) = self.uv().await else { return };
+        self.append_log(&format!("\nActualizando dependencias del módulo {}\n", chrono::Utc::now().to_rfc3339()));
+        let cmd = vec![uv, "pip".into(), "install".into(), "--python".into(), self.venv_python().to_string_lossy().to_string(), "-r".into(), self.app_dir().join("requirements.txt").to_string_lossy().to_string()];
+        let env = [("UV_PYTHON_INSTALL_DIR", self.runtime.join("python")), ("UV_CACHE_DIR", self.runtime.join("cache"))];
+        match run(&cmd, &env, |s| self.append_log(s)).await {
+            Ok(_) => {
+                rec["requirementsSha"] = json!(hex);
+                let _ = std::fs::write(&path, serde_json::to_string_pretty(&rec).unwrap_or_default());
+                crate::monitor::global().info("vision", "Dependencias del módulo de visión actualizadas");
+            }
+            Err(e) => crate::monitor::global().warn("vision", &format!("No se pudieron actualizar las dependencias del módulo: {e}")),
+        }
     }
 
     /// Starts the service if needed; returns its port once it answers /health.
@@ -288,6 +313,7 @@ impl Vision {
         };
         if g.state == "installing" { return Err(ApiError::new(409, "El módulo de visión se está instalando.")); }
         let _ = self.write_app();
+        self.sync_requirements().await;
         let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|_| ApiError::new(503, "No hay un puerto libre"))?;
         let mut cmd = Command::new(&py);
         let pythonpath = match std::env::var_os("PYTHONPATH") {

@@ -35,6 +35,9 @@ def friendly(text: str) -> dict:
             "message": "PyTorch no puede usar la GPU NVIDIA.",
             "hint": "Actualiza el controlador NVIDIA y reinstala el módulo de visión desde «Módulo».",
         }
+    if re.search(r"No module named '?(lap|ultralytics|cv2|torch)", t):
+        return {"code": "missing_package", "message": "Al módulo de visión le falta un paquete.",
+                "hint": "Reinicia el módulo en Visión → Entrenamiento → Módulo (instala lo que falte) o pulsa «Reinstalar»."}
     if re.search(r"No space left on device|There is not enough space on the disk", t, re.I):
         return {"code": "disk_full", "message": "No queda espacio en el disco.",
                 "hint": "Libera espacio o borra versiones y ejecuciones viejas."}
