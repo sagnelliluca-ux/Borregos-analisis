@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Field, RowMenu } from '../ui';
-import { CLASS_KEYS, CLASS_LABEL, upload, visionApi, type ClassKey, type Dataset, type Job, type ServiceStatus } from '../../lib/vision';
+import { FAMILY_CLASSES, upload, visionApi, type Dataset, type Family, type Job, type ServiceStatus } from '../../lib/vision';
 import { JobLine, Progress, useJobWatch, VisionAlert } from './common';
 
 /** Roboflow key, dataset import (Roboflow Universe or a YOLO zip) and the class mapping of each dataset. */
@@ -59,41 +59,67 @@ export function DatasetsPanel({ canEdit, status }: { canEdit: boolean; status: S
           </div>}
           {up != null && <Progress value={up} label="Subiendo zip" />}
           <JobLine job={job} onCancel={() => jobId && visionApi.cancel(jobId)} />
-          <p className="faint">El dataset propuesto, «volleyball-tracking» de RallyClips, tiene licencia CC BY 4.0: se puede usar citando la fuente.</p>
+          <p className="faint">El dataset propuesto, «volleyball-tracking» de RallyClips, tiene licencia CC BY 4.0: se puede usar citando la fuente.
+            Para acciones: <code>shukur-sabzaliev-42xvj/volleyball-actions/3</code> (VolleyVision, 5 clases). La familia (detección o acciones) se reconoce por las clases y
+            la licencia que trae la exportación queda anotada en la tarjeta del dataset.</p>
         </div>
       </section>
 
       {ds.isLoading ? <div className="skeleton" style={{ height: 120 }} /> : !ds.data?.datasets.length ? (
         <div className="panel"><div className="empty"><b>Ningún dataset importado</b>Los fotogramas propios bastan para empezar; un dataset público ayuda al principio, cuando hay pocos.</div></div>
-      ) : ds.data.datasets.map((d) => <DatasetCard key={d.id} d={d} canEdit={canEdit} onChanged={refresh} onError={setErr} />)}
+      ) : ds.data.datasets.map((d) => <DatasetCard key={d.id} d={d} canEdit={canEdit} onChanged={refresh} onError={setErr} onJob={setJobId} />)}
     </div>
   );
 }
 
-function DatasetCard({ d, canEdit, onChanged, onError }: { d: Dataset; canEdit: boolean; onChanged: () => void; onError: (e: unknown) => void }) {
+function DatasetCard({ d, canEdit, onChanged, onError, onJob }: { d: Dataset; canEdit: boolean; onChanged: () => void; onError: (e: unknown) => void; onJob: (id: string) => void }) {
   const [map, setMap] = useState(d.mapping);
   const [saving, setSaving] = useState(false);
   const dirty = JSON.stringify(map) !== JSON.stringify(d.mapping);
   const c = d.counts;
+  const classes = FAMILY_CLASSES[d.family ?? 'deteccion'];
+  const sp = d.split;
+  const save = async (o: { family?: Family; splitMode?: Dataset['splitMode'] } = {}) => {
+    setSaving(true);
+    try {
+      const r = await visionApi.setMapping(d.id, o.family ? {} : map, o);
+      if (r.job) onJob(r.job.id);
+      onChanged();
+    } catch (e) { onError(e); } finally { setSaving(false); }
+  };
   return (
     <section className="panel" data-testid="dataset-card">
       <div className="panel-head">
         <h2>{d.name}</h2>
         <span className="badge">{d.source.kind === 'roboflow' ? 'Roboflow' : 'Zip'}</span>
+        <span className={`badge ${d.family === 'acciones' ? 'badge-accent' : ''}`} data-testid="dataset-family">{d.family === 'acciones' ? 'Acciones' : 'Detección'}</span>
         <div className="spacer" />
         {d.source.url && <a className="link" href={d.source.url} target="_blank" rel="noreferrer">Ver origen</a>}
-        {canEdit && <RowMenu label="Más acciones" items={[{ label: 'Eliminar', danger: true, onClick: async () => {
-          if (!confirm(`¿Eliminar el dataset «${d.name}»? Los modelos ya entrenados no cambian.`)) return;
-          try { await visionApi.deleteDataset(d.id); onChanged(); } catch (e) { onError(e); }
-        } }]} />}
+        {canEdit && <RowMenu label="Más acciones" items={[
+          { label: d.family === 'acciones' ? 'Usar como dataset de detección' : 'Usar como dataset de acciones',
+            onClick: () => confirm('Cambiar la familia vuelve a proponer las clases desde cero. ¿Continuar?') && void save({ family: d.family === 'acciones' ? 'deteccion' : 'acciones' }) },
+          { label: d.splitMode === 'agrupada' ? 'Usar la división del autor' : 'Dividir por origen y similitud',
+            onClick: () => void save({ splitMode: d.splitMode === 'agrupada' ? 'autor' : 'agrupada' }) },
+          { label: 'Eliminar', danger: true, onClick: async () => {
+            if (!confirm(`¿Eliminar el dataset «${d.name}»? Los modelos ya entrenados no cambian.`)) return;
+            try { await visionApi.deleteDataset(d.id); onChanged(); } catch (e) { onError(e); }
+          } }]} />}
       </div>
       <div className="panel-body stack">
         {c && <div className="dataset-counts">
           <span><b className="num">{c.train}</b> imágenes de entrenamiento</span>
           <span><b className="num">{c.val}</b> de validación</span>
-          {CLASS_KEYS.map((k) => <span key={k}><b className="num">{c.boxes[k]}</b> {CLASS_LABEL[k].toLowerCase()}</span>)}
+          {classes.map((k) => <span key={k.key}><b className="num">{c.boxes[k.key] ?? 0}</b> {k.label.toLowerCase()}</span>)}
           {c.dropped > 0 && <span className="faint">{c.dropped} cajas ignoradas</span>}
         </div>}
+        <div className="dataset-meta" data-testid="dataset-split">
+          <span><b>División:</b> {d.splitMode === 'agrupada'
+            ? <>agrupada por {sp?.by ?? 'origen y similitud'}{sp ? <> · <span className="num">{sp.groups}</span> grupos (el mayor, <span className="num">{sp.largestPct}</span> %)</> : null}
+                {sp?.leakage != null && <> · <span className={sp.leakage ? 'text-warning' : ''}>{sp.leakage === 0 ? 'sin imágenes casi iguales a ambos lados' : `${sp.leakage} imágenes de validación casi iguales a otra de entrenamiento`}</span></>}</>
+            : <>la del autor <span className="faint">(Roboflow la hace al azar: fotogramas casi iguales pueden caer a ambos lados y las métricas salen optimistas)</span></>}</span>
+          {sp?.singleGroup && <span className="text-warning">Todas las imágenes parecen de una sola fuente: la validación de este dataset no es fiable.</span>}
+          <span><b>Licencia:</b> {d.license ?? <span className="faint">no viene en la exportación: revísala en la página del dataset</span>}</span>
+        </div>
         <table className="table table-compact">
           <thead><tr><th>Clase en el dataset</th><th>Se usa como</th></tr></thead>
           <tbody>
@@ -102,9 +128,9 @@ function DatasetCard({ d, canEdit, onChanged, onError }: { d: Dataset; canEdit: 
                 <td>{n}</td>
                 <td>
                   <select className="input input-sm" value={map[String(i)] ?? ''} disabled={!canEdit} aria-label={`Clase para ${n}`}
-                    onChange={(e) => setMap({ ...map, [String(i)]: (e.target.value || null) as ClassKey | null })}>
+                    onChange={(e) => setMap({ ...map, [String(i)]: e.target.value || null })}>
                     <option value="">Ignorar</option>
-                    {CLASS_KEYS.map((k) => <option key={k} value={k}>{CLASS_LABEL[k]}</option>)}
+                    {classes.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
                   </select>
                 </td>
               </tr>
@@ -112,7 +138,7 @@ function DatasetCard({ d, canEdit, onChanged, onError }: { d: Dataset; canEdit: 
           </tbody>
         </table>
         {canEdit && dirty && <div className="row-wrap">
-          <button className="btn btn-sm btn-primary" disabled={saving} onClick={async () => { setSaving(true); try { await visionApi.setMapping(d.id, map); onChanged(); } catch (e) { onError(e); } finally { setSaving(false); } }}>Guardar clases</button>
+          <button className="btn btn-sm btn-primary" disabled={saving} onClick={() => void save()}>Guardar clases</button>
           <button className="btn btn-sm btn-ghost" onClick={() => setMap(d.mapping)}>Deshacer</button>
         </div>}
       </div>

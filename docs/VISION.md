@@ -264,3 +264,9 @@ balón (v002, analizado a 960 px) y jugadores (v003, a 640 px). Tu modelo propio
   perdiera el balón.
 
 Ahora una prueba con un detector sintético cubre los dos casos.
+
+## Acciones (motores, ejemplos, validación propia)
+
+Ver `docs/VISION-ACCIONES.md`: familias de modelos (con respaldo del registro), motores (VolleyVision original,
+prototipos de pose, combinado), cadena de acciones con pendientes, ejemplos y validación en tus videos, división
+agrupada de datasets y entrenamiento de Acciones (GPU obligatoria, nunca durante el vivo).

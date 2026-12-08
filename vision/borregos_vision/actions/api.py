@@ -36,6 +36,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     # ───────────── Engines and examples ─────────────
     @r.get("/actions/status")
     def status():
+        examples.prune_deleted_videos(p, videos_dir)
         return {"classes": [{"key": c, "label": ACTION_LABELS[c]} for c in ACTION_CLASSES],
                 "engines": [engines.card(p, k) for k in engines.ENGINES], "own": engines.own_cards(p),
                 "detectors": engines.detector_keys(p), "defaultDetector": job.default_detector(p), "counts": examples.counts(p),
@@ -48,23 +49,34 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         running = live_job("engine-download", lambda j: j["params"].get("key") == key)
         return {"job": running or jobs.submit("engine-download", {"key": key}, f"Descargar «{engines.ENGINES[key]['label']}»")}
 
-    @r.get("/actions/examples")
-    def list_examples(video: str | None = None):
-        return {"examples": examples.list_examples(p, video), "counts": examples.counts(p)}
+    # Examples are addressed through their video (/library/<video>/…), so the main app checks the organisation.
+    @r.get("/library/examples")
+    def list_examples(ids: str = ""):
+        wanted = {results.check_id(i) for i in ids.split(",") if i}
+        examples.prune_deleted_videos(p, videos_dir)
+        return {"examples": [e for e in examples.list_examples(p) if e["videoId"] in wanted], "counts": examples.counts(p)}
 
-    @r.get("/actions/examples/{eid}/image")
-    def example_image(eid: str):
-        examples.get(p, eid)
+    def own_example(vid: str, eid: str) -> dict:
+        e = examples.get(p, eid)
+        if e["videoId"] != vid:
+            raise VisionError("not_found", "Ese ejemplo ya no existe.", status=404)
+        return e
+
+    @r.get("/library/{vid}/examples/{eid}/image")
+    def example_image(vid: str, eid: str):
+        own_example(vid, eid)
         return FileResponse(p.examples_dir / f"{eid}.jpg", media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
-    @r.patch("/actions/examples/{eid}")
-    def patch_example(eid: str, body: dict = Body(...)):
-        return {"example": examples.update(p, eid, str(body.get("action") or ""))}
+    @r.patch("/library/{vid}/examples/{eid}")
+    def patch_example(vid: str, eid: str, body: dict = Body(...)):
+        own_example(vid, eid)
+        return {"example": examples.update(p, eid, str(body.get("action") or "")), "counts": examples.counts(p)}
 
-    @r.delete("/actions/examples/{eid}")
-    def delete_example(eid: str):
+    @r.delete("/library/{vid}/examples/{eid}")
+    def delete_example(vid: str, eid: str):
+        own_example(vid, eid)
         examples.delete(p, eid)
-        return {"ok": True}
+        return {"ok": True, "counts": examples.counts(p)}
 
     @r.post("/actions/poses")
     def compute_poses():

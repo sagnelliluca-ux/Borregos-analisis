@@ -5,6 +5,16 @@ export type ClassKey = 'ball' | 'player' | 'net';
 export const CLASS_KEYS: ClassKey[] = ['ball', 'player', 'net'];
 export const CLASS_LABEL: Record<ClassKey, string> = { ball: 'Balón', player: 'Jugador', net: 'Red' };
 
+/** Model families: detection (ball, player, net) and actions (VolleyVision's five classes). */
+export type Family = 'deteccion' | 'acciones';
+export type ActionKey = 'block' | 'defense' | 'serve' | 'set' | 'spike';
+export const ACTION_KEYS: ActionKey[] = ['block', 'defense', 'serve', 'set', 'spike'];
+export const ACTION_LABEL: Record<ActionKey, string> = { block: 'Bloqueo', defense: 'Defensa / recepción', serve: 'Saque', set: 'Colocación', spike: 'Ataque' };
+export const FAMILY_CLASSES: Record<Family, { key: string; label: string }[]> = {
+  deteccion: CLASS_KEYS.map((k) => ({ key: k, label: CLASS_LABEL[k] })),
+  acciones: ACTION_KEYS.map((k) => ({ key: k, label: ACTION_LABEL[k] })),
+};
+
 export interface Box { c: number; x: number; y: number; w: number; h: number }
 export type FrameStatus = 'new' | 'prelabeled' | 'reviewed';
 export const STATUS_LABEL: Record<FrameStatus, string> = { new: 'Sin etiquetar', prelabeled: 'Pre-etiquetado', reviewed: 'Revisado' };
@@ -23,12 +33,13 @@ export interface ModuleStatus {
 export interface GpuProbe { driver: string | null; gpu: string | null; torch: { variant: 'cuda' | 'cpu'; label: string } }
 
 export interface Version {
-  id: string; createdAt: string; active: boolean; jobId: string; note: string;
+  id: string; family?: Family; classes?: string[]; createdAt: string; active: boolean; jobId: string; note: string;
   params: TrainParams; baseFrom: string | null;
   dataset: { train: number; val: number; boxes: Record<ClassKey, number> };
   metrics: Metrics; perClass: Record<ClassKey, (Metrics & { map: number }) | null>;
   epochs: number; bestEpoch: number | null; durationS: number | null; device: string | null;
-  evals?: Record<string, { metrics: Metrics; perClass: Record<ClassKey, Metrics | null>; at: string }>;
+  evals?: Record<string, { metrics: Metrics; perClass: Record<string, (Metrics & { f1?: number }) | null>; at: string; frames?: number }>;
+  firstEpochS?: number | null;
 }
 export interface Metrics { precision: number; recall: number; map50: number; map: number }
 
@@ -42,9 +53,13 @@ export interface ServiceStatus {
   classes: { index: number; key: ClassKey; label: string }[];
   roboflowKey: string | null;
   defaults: TrainParams;
+  families: { key: Family; label: string; classes: { index: number; key: string; label: string }[]; active: string | null; defaults: TrainParams }[];
+  registry: { schemaVersion: number; migratedAt?: string; backup?: string | null };
+  live: boolean;
 }
 
 export interface TrainParams {
+  family: Family;
   size: 'n' | 's' | 'm'; epochs: number; imgsz: number; batch: number; patience: number;
   base: 'coco' | 'tobio-ball' | 'active' | 'scratch';
   includeOwn: boolean; includeUnreviewed: boolean; datasets: string[]; valRatio: number;
@@ -60,23 +75,38 @@ export interface TrainVideo {
 export interface Frame { id: string; videoId: string; ms: number; w: number; h: number; status: FrameStatus; boxes: number; source: string; prelabelModel?: string; createdAt: string; updatedAt: string }
 
 export interface Dataset {
-  id: string; name: string; createdAt: string; names: string[]; mapping: Record<string, ClassKey | null>;
+  id: string; name: string; createdAt: string; names: string[]; mapping: Record<string, string | null>;
   source: { kind: 'roboflow' | 'zip'; url?: string };
-  counts?: { train: number; val: number; boxes: Record<ClassKey, number>; dropped: number };
+  family: Family;
+  /** «agrupada»: by origin and image similarity (data from video); «autor»: the split that came with the dataset. */
+  splitMode: 'agrupada' | 'autor';
+  split?: { by: string; threshold: number; groups: number; largestPct: number; leakage: number | null; train: number; val: number; singleGroup?: boolean } | null;
+  license: string | null;
+  counts?: { train: number; val: number; boxes: Record<string, number>; dropped: number };
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'canceled' | 'interrupted';
+export interface GpuNow { name: string; driver: string; memUsedMb: number | null; memTotalMb: number | null; utilPct: number | null }
 export interface Job {
-  id: string; kind: 'train' | 'evaluate' | 'prelabel' | 'extract' | 'import' | 'download'; title: string; status: JobStatus;
+  id: string; kind: 'train' | 'evaluate' | 'prelabel' | 'extract' | 'import' | 'download' | 'analyze' | 'bench' | 'actions' | 'poses' | 'actions-eval' | 'engine-download' | 'remap';
+  title: string; status: JobStatus;
   params: any; createdAt: string; startedAt: string | null; endedAt: string | null;
-  progress: { pct?: number; message?: string; epoch?: number; epochs?: number; eta?: number | null; device?: string } | null;
+  progress: {
+    pct?: number; message?: string; epoch?: number; epochs?: number; eta?: number | null; device?: string;
+    /** Before an action training: what nvidia-smi and PyTorch see. */
+    gpuCheck?: { nvidiaSmi: GpuNow | null; torchCuda: boolean; torchDevice?: string | null; device: string } | null;
+    /** While training: nvidia-smi, every 15 s. */
+    gpu?: GpuNow;
+    firstEpochS?: number; firstEpoch?: number; estimatedTotalS?: number;
+  } | null;
   result: any; error: { code: string; message: string; hint: string | null } | null;
-  dataset?: { train: number; val: number; boxes: Record<ClassKey, number> };
+  dataset?: { train: number; val: number; boxes: Record<string, number>; family?: Family };
 }
 export interface EpochPoint {
   epoch: number; epochs: number; loss: Record<string, number>; valLoss: Record<string, number>;
   precision: number; recall: number; map50: number; map: number;
   ball: { precision: number; recall: number; map50: number } | null; epochTime: number; eta: number | null; gpuMemGb: number | null;
+  perClass?: Record<string, { precision: number; recall: number; map50: number }>;
 }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -147,10 +177,12 @@ export const visionApi = {
 
   datasets: () => call<{ datasets: Dataset[]; defaultRef: string; classes: ClassKey[] }>('GET', '/datasets'),
   importRoboflow: (ref: string) => call<{ job: Job }>('POST', '/datasets/roboflow', { ref }),
-  setMapping: (id: string, mapping: Record<string, ClassKey | null>) => call<{ dataset: Dataset }>('PUT', `/datasets/${id}/mapping`, { mapping }),
+  /** Returns the dataset, or a job when the grouped split has to be computed first. */
+  setMapping: (id: string, mapping: Record<string, string | null>, o: { family?: Family; splitMode?: Dataset['splitMode'] } = {}) =>
+    call<{ dataset?: Dataset; job?: Job }>('PUT', `/datasets/${id}/mapping`, { mapping, ...o }),
   deleteDataset: (id: string) => call<{ ok: true }>('DELETE', `/datasets/${id}`),
 
-  train: (p: Partial<TrainParams>) => call<{ job: Job }>('POST', '/train', p),
+  train: (p: Partial<TrainParams>) => call<{ job: Job; gpuCheck: NonNullable<Job['progress']>['gpuCheck'] }>('POST', '/train', p),
   retrain: () => call<{ job: Job }>('POST', '/retrain', {}),
   jobs: () => call<{ jobs: Job[] }>('GET', '/jobs'),
   job: (id: string) => call<{ job: Job; series: EpochPoint[] }>('GET', `/jobs/${id}`),
@@ -159,10 +191,10 @@ export const visionApi = {
   resume: (id: string) => call<{ job: Job }>('POST', `/jobs/${id}/resume`, {}),
   deleteJob: (id: string) => call<{ ok: true }>('DELETE', `/jobs/${id}`),
 
-  versions: () => call<{ versions: Version[]; active: string | null }>('GET', '/models'),
-  activate: (id: string) => call<{ versionId: string }>('POST', `/models/${id}/activate`, {}),
-  setNote: (id: string, note: string) => call<{ version: Version }>('PATCH', `/models/${id}`, { note }),
-  deleteVersion: (id: string) => call<{ ok: true }>('DELETE', `/models/${id}`),
+  versions: (family: Family = 'deteccion') => call<{ versions: Version[]; active: string | null }>('GET', `/models?family=${family}`),
+  activate: (id: string, family: Family = 'deteccion') => call<{ versionId: string }>('POST', `/models/${id}/activate?family=${family}`, {}),
+  setNote: (id: string, note: string, family: Family = 'deteccion') => call<{ version: Version }>('PATCH', `/models/${id}?family=${family}`, { note }),
+  deleteVersion: (id: string, family: Family = 'deteccion') => call<{ ok: true }>('DELETE', `/models/${id}?family=${family}`),
   evaluate: (versions: string[]) => call<{ job: Job }>('POST', '/models/evaluate', { versions }),
 };
 
@@ -260,3 +292,55 @@ export function applyH(h: number[], x: number, y: number): [number, number] {
   return [(h[0]! * x + h[1]! * y + h[2]!) / w, (h[3]! * x + h[4]! * y + h[5]!) / w];
 }
 export const COURT_CORNERS: [number, number][] = [[0, 0], [9, 0], [9, 18], [0, 18]];
+
+// ───────────── Actions: engines, examples, validation, detection per video ─────────────
+export interface EngineCard {
+  key: string; kind: 'detector' | 'pose'; label: string; model: string; present: boolean; mb?: number; imgsz?: number;
+  sha256?: string | null; sha256Found?: string | null; downloadedAt?: string | null;
+  source?: { repo: string; commit?: string; path?: string; release?: string; asset?: string; author: string };
+  license: { name: string; text: string; urls?: string[] };
+  authorMetrics?: { map50: number; precision: number; recall: number; note: string };
+  limits?: string[];
+  evals: Record<string, ActionEval>;
+  // Own versions
+  active?: boolean; createdAt?: string; metrics?: Metrics; perClass?: Record<string, Metrics | null>;
+}
+export type ActionEval = {
+  kind: 'detector' | 'pose'; at: string; frames?: number; examples?: number; videos?: number; accuracy?: number | null;
+  metrics?: Metrics; perClass: Record<string, ({ precision: number | null; recall: number | null; f1?: number; map50?: number; n?: number }) | null>;
+  boxes?: Record<string, number>; confusion?: Record<string, Record<string, number>>; prototypes?: Record<string, number>;
+};
+export interface ActionCounts {
+  perAction: Record<ActionKey, { label: string; prototypes: number; withPose: number; validation: number }>;
+  min: number; good: number; readyForPose: boolean; validationVideos: string[]; validationFrames: number;
+}
+export interface ActionsStatus {
+  classes: { key: ActionKey; label: string }[]; engines: EngineCard[]; own: EngineCard[]; detectors: string[]; defaultDetector: string | null;
+  counts: ActionCounts; jobs: Record<'poses' | 'actions-eval' | 'engine-download', Job | null>;
+}
+export interface ActionExample {
+  id: string; videoId: string; ms: number; frame: number | null; box: [number, number, number, number]; action: ActionKey; label: string;
+  track: number | null; validation: boolean; hasPose: boolean; createdAt: string;
+}
+export type ActionEngine = 'combined' | 'detector' | 'pose';
+export const ENGINE_LABEL: Record<ActionEngine, string> = { combined: 'Combinado', detector: 'Detector', pose: 'Prototipos de pose' };
+
+export const actionsApi = {
+  status: () => call<ActionsStatus>('GET', '/actions/status'),
+  download: (key: string) => call<{ job: Job }>('POST', `/actions/engines/${encodeURIComponent(key)}/download`, {}),
+  computePoses: () => call<{ job: Job }>('POST', '/actions/poses', {}),
+  evaluate: (engines?: string[]) => call<{ job: Job }>('POST', '/actions/evaluate', { engines }),
+  examples: (videoIds: string[]) => call<{ examples: ActionExample[]; counts: ActionCounts }>('GET', `/library/examples?ids=${videoIds.map(encodeURIComponent).join(',')}`),
+  exampleImageUrl: (videoId: string, id: string) => `/api/vision/library/${videoId}/examples/${id}/image`,
+  addExample: (videoId: string, b: { ms: number; box: number[]; action: ActionKey; track?: number | null }) =>
+    call<{ example: ActionExample; counts: ActionCounts; posesJob: Job | null }>('POST', `/library/${videoId}/examples`, b),
+  updateExample: (videoId: string, id: string, action: ActionKey) => call<{ example: ActionExample; counts: ActionCounts }>('PATCH', `/library/${videoId}/examples/${id}`, { action }),
+  deleteExample: (videoId: string, id: string) => call<{ ok: true; counts: ActionCounts }>('DELETE', `/library/${videoId}/examples/${id}`),
+  setValidation: (videoId: string, reserved: boolean) => call<{ validationVideos: string[]; counts: ActionCounts }>('PUT', `/library/${videoId}/validation`, { reserved }),
+  actions: (videoId: string) => call<{ chain: import('@volleyscope/domain').VisionChain | null; job: Job | null; lastError: Job['error'];
+    reserved: boolean; examples: ActionExample[] }>('GET', `/library/${videoId}/actions`),
+  detect: (videoId: string, o: { engine: ActionEngine; detector?: string | null; label?: string }) => call<{ job: Job; existing?: boolean }>('POST', `/library/${videoId}/actions`, o),
+  review: (videoId: string, id: string, decision: import('@volleyscope/domain').ReviewDecision | null) =>
+    call<{ reviews: Record<string, unknown> }>('PUT', `/library/${videoId}/actions/review`, { id, decision }),
+  deleteActions: (videoId: string) => call<{ ok: true }>('DELETE', `/library/${videoId}/actions`),
+};

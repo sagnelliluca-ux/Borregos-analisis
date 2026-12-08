@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { decodeChain, VISION_SKILL_LABEL } from '@volleyscope/domain';
 import { PageHeader } from '../../components/ui';
 import { VideoPlayer, type PlayerHandle } from '../../components/video/VideoPlayer';
 import { VisionAlert } from '../../components/vision/common';
+import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsSide';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
-import { applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame } from '../../lib/vision';
+import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame } from '../../lib/vision';
+
+/** A decoded action drawn on the video around its moment. */
+interface Mark { ms: number; box: [number, number, number, number] | null; ball: [number, number] | null; label: string; status: string }
+const MARK_MS = 600;
+const MARK_COLOR: Record<string, string> = { auto: '#1fa971', pendiente: '#f2b000', confirmada: '#2f80ff', corregida: '#2f80ff' };
 
 const WINDOW = 20_000;
 const TRAIL_MS = 1500;
@@ -17,6 +24,7 @@ type Layers = { players: boolean; ids: boolean; ball: boolean; trail: boolean; c
 /** A Videoteca video with the detections of its analysis drawn on top, plus its court calibration. */
 export function VisionPlayerPage() {
   const { id = '' } = useParams();
+  const [search] = useSearchParams();
   const { canEdit } = useAuth();
   const qc = useQueryClient();
   const vapi = useMemo(() => videoApi(), []);
@@ -30,7 +38,23 @@ export function VisionPlayerPage() {
   const [calEdit, setCalEdit] = useState<Calibration | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<PickedPlayer | null>(null);
+  const actQ = useQuery({ queryKey: ['vision-actions', id], queryFn: () => actionsApi.actions(id), enabled: !!an.data?.analysis });
+  const marks = useMemo<Mark[]>(() => {
+    const ch = actQ.data?.chain;
+    if (!ch) return [];
+    return decodeChain(ch).actions.map((x) => ({ ms: x.ms, box: x.candidate.box ?? null, ball: x.candidate.ball ?? null, label: VISION_SKILL_LABEL[x.skill], status: x.status }));
+  }, [actQ.data?.chain]);
   const a = an.data?.analysis ?? null;
+  // ?t=12345 (e.g. from an example in Entrenamiento → Acciones): open at that moment.
+  const startAt = Number(search.get('t') ?? '');
+  useEffect(() => {
+    if (!Number.isFinite(startAt) || startAt <= 0) return;
+    const v = player.current?.el;
+    const go = () => player.current?.seek(startAt);
+    if (v && v.readyState >= 1) go(); else v?.addEventListener('loadedmetadata', go, { once: true });
+  }, [startAt, video?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const st = an.data?.status;
   const cal = calEdit ?? an.data?.calibration ?? null;
   // A finished re-analysis invalidates the cached detection windows.
@@ -56,7 +80,8 @@ export function VisionPlayerPage() {
         <div className="vp-main">
           <div className="vp-stage">
             <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} />
-            {a && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit} />}
+            {a && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
+              marks={marks} pick={picking} onPick={(pp) => { setPicking(false); setPicked(pp); }} />}
           </div>
           {st && (st.state === 'running' || st.state === 'queued') && (
             <div className="alert alert-info" data-testid="vp-running">{st.state === 'queued' ? 'En cola para analizar…' : `Analizando… ${Math.round((st.progress?.pct ?? 0) * 100)} % · ${st.progress?.message ?? ''}`}</div>
@@ -79,6 +104,9 @@ export function VisionPlayerPage() {
               )}
             </div>
           </section>
+          {st && <ActionsSide videoId={id} label={video?.label ?? 'video'} canEdit={canEdit} analyzed={!!a}
+            seekAndPlay={(ms) => { player.current?.seek(ms); void player.current?.play(); }}
+            picking={picking} onPicking={(on) => { setPicking(on); setPicked(null); if (on) player.current?.pause(); }} picked={picked} onPickedDone={() => setPicked(null)} />}
           {a && <>
             <section className="panel">
               <div className="panel-head"><h2>Capas</h2></div>
@@ -200,16 +228,17 @@ function CalibrationPanel({ videoId, cal, editing, onEditing, cams, canEdit, cur
 }
 
 /** Canvas over the video: boxes, ball, trajectory and court, synchronised with the frame on screen. */
-function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
+function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks, pick, onPick }: {
   videoId: string; player: React.RefObject<PlayerHandle | null>; layers: Layers; cal: Calibration | null;
   editing: Calibration | null; onEdit: (c: Calibration) => void;
+  marks: Mark[]; pick: boolean; onPick: (p: PickedPlayer) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const cache = useRef(new Map<number, DetFrame[] | 'loading'>());
   const [rect, setRect] = useState({ dx: 0, dy: 0, w: 1, h: 1, W: 1, H: 1 });
   const drag = useRef<number | null>(null);
-  const state = useRef({ layers, cal });
-  state.current = { layers, cal };
+  const state = useRef({ layers, cal, marks, pick });
+  state.current = { layers, cal, marks, pick };
 
   const geometry = useCallback(() => {
     const v = player.current?.el;
@@ -256,7 +285,7 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, g.W, g.H);
     const X = (x: number) => g.dx + x * g.w, Y = (y: number) => g.dy + y * g.h;
-    const { layers: L, cal: C } = state.current;
+    const { layers: L, cal: C, marks: M, pick: P } = state.current;
     ensure(ms);
     if (L.court && C) {
       const h = homography(COURT_CORNERS, C.corners);
@@ -267,6 +296,11 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
       if (C.net?.length === 2) { ctx.strokeStyle = '#e2408a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(X(C.net[0]![0]), Y(C.net[0]![1])); ctx.lineTo(X(C.net[1]![0]), Y(C.net[1]![1])); ctx.stroke(); }
     }
     const f = frameAt(ms);
+    if (P && f) {  // choosing a player for an example: every detected player is clickable
+      ctx.setLineDash([5, 3]); ctx.lineWidth = 2; ctx.strokeStyle = '#f2b000';
+      for (const [, x1, y1, x2, y2] of f.p) ctx.strokeRect(X(x1), Y(y1), (x2 - x1) * g.w, (y2 - y1) * g.h);
+      ctx.setLineDash([]);
+    }
     if (L.players && f) {
       ctx.lineWidth = 2; ctx.font = '600 11px system-ui, sans-serif';
       for (const [tid, x1, y1, x2, y2] of f.p) {
@@ -293,6 +327,18 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
       if (src === 'roi') { ctx.beginPath(); ctx.arc(X(cx), Y(cy), r + 4, 0, Math.PI * 2); ctx.stroke(); }
       ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
+    for (const m of M) {  // decoded actions around their moment, drawn last (on top)
+      if (Math.abs(m.ms - ms) > MARK_MS) continue;
+      const col = MARK_COLOR[m.status] ?? '#fff';
+      ctx.lineWidth = 3; ctx.strokeStyle = col; ctx.font = '700 13px system-ui, sans-serif';
+      let lx = 0, ly = 0;
+      if (m.box) { const [x1, y1, x2, y2] = m.box; ctx.strokeRect(X(x1), Y(y1), (x2 - x1) * g.w, (y2 - y1) * g.h); lx = X(x1); ly = Y(y1) - 18; }
+      else if (m.ball) { ctx.beginPath(); ctx.arc(X(m.ball[0]), Y(m.ball[1]), 16, 0, Math.PI * 2); ctx.stroke(); lx = X(m.ball[0]) + 18; ly = Y(m.ball[1]) - 9; }
+      else continue;
+      const t = m.status === 'pendiente' ? `${m.label} ?` : m.label;
+      const tw = ctx.measureText(t).width + 10;
+      ctx.fillStyle = col; ctx.fillRect(lx, Math.max(0, ly), tw, 18); ctx.fillStyle = '#111'; ctx.fillText(t, lx + 5, Math.max(0, ly) + 13);
+    }
   }, [geometry, ensure]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the frame actually presented (requestVideoFrameCallback), not the animation clock.
@@ -309,7 +355,18 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
     redraw();
     return () => { alive = false; if (handle && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(handle); cancelAnimationFrame(raf); v.removeEventListener('seeked', redraw); v.removeEventListener('loadedmetadata', redraw); ro.disconnect(); };
   }, [player, draw, geometry]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { draw(player.current?.currentMs() ?? 0); }, [layers, cal, draw, player]);
+  useEffect(() => { draw(player.current?.currentMs() ?? 0); }, [layers, cal, marks, pick, draw, player]);
+  const pickAt = (e: React.MouseEvent) => {
+    if (!pick) return;
+    const r = canvas.current!.getBoundingClientRect();
+    const x = (e.clientX - r.left - rect.dx) / rect.w, y = (e.clientY - r.top - rect.dy) / rect.h;
+    const ms = player.current?.currentMs() ?? 0;
+    const f = frameAt(ms);
+    // The smallest detected box under the click (players overlap at the net).
+    const hit = (f?.p ?? []).filter(([, x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2)
+      .sort((p, q) => (p[3] - p[1]) * (p[4] - p[2]) - (q[3] - q[1]) * (q[4] - q[2]))[0];
+    if (hit) onPick({ box: [hit[1], hit[2], hit[3], hit[4]], track: hit[0], ms: f!.ms });
+  };
 
   const pts: [number, number][] = editing ? [...editing.corners, ...(editing.net ?? [])] : [];
   const move = (e: React.PointerEvent) => {
@@ -323,7 +380,7 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit }: {
   };
   return (
     <>
-      <canvas ref={canvas} className="vp-canvas" data-testid="vp-canvas" />
+      <canvas ref={canvas} className={`vp-canvas ${pick ? 'picking' : ''}`} data-testid="vp-canvas" onClick={pickAt} />
       {editing && (
         <svg className="vp-cal" width="100%" height="100%" onPointerMove={move} onPointerUp={() => { drag.current = null; }} data-testid="vp-cal">
           <polygon points={editing.corners.map(([x, y]) => `${rect.dx + x * rect.w},${rect.dy + y * rect.h}`).join(' ')} className="vp-cal-poly" />

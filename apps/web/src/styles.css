@@ -1390,3 +1390,47 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .vp-options summary { cursor: pointer; font-weight: 600; font-size: var(--fs-foot); }
 .vp-options[open] > * + * { margin-top: 10px; }
 .vp-options .form-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* ───────── Visión → Acciones ───────── */
+.text-success { color: var(--success); }
+.text-warning { color: var(--warning); }
+.mono-sm { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.engine-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.engine-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.engine-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.engine-facts { display: grid; gap: 6px; margin: 0; }
+.engine-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
+.engine-facts dt { color: var(--text-faint); font-size: 13px; }
+.engine-facts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.engine-limits summary { cursor: pointer; font-size: 13px; color: var(--text-faint); }
+.engine-limits ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.count-bar { position: relative; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text-faint) 18%, transparent); min-width: 120px; }
+.count-bar > div { height: 100%; border-radius: 4px; background: var(--warning); }
+.count-bar.ok > div { background: var(--accent); }
+.count-bar.good > div { background: var(--success); }
+.count-bar > i { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text-faint); }
+.example-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.example { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; }
+.example.is-val { border-color: var(--accent); }
+.example img { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: #000; }
+.example figcaption { display: flex; flex-direction: column; gap: 4px; padding: 6px; font-size: 12px; }
+.dataset-meta { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.gpu-line { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.engine-pick { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.chain-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; }
+.lvl { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lvl-alta { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.lvl-media { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.lvl-baja { color: var(--danger, #c0392b); background: color-mix(in srgb, var(--danger, #c0392b) 12%, transparent); }
+.action-list { max-height: 460px; overflow-y: auto; }
+.action-item { border-bottom: 1px solid var(--border); padding: 2px 0 6px; }
+.action-item .vp-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; }
+.action-item.st-pendiente { border-left: 3px solid var(--warning); padding-left: 6px; }
+.action-item.st-descartada .vp-item { opacity: 0.75; }
+.action-detail { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 4px; }
+.action-detail .reasons { margin: 0; padding-left: 18px; font-size: 13px; color: var(--warning); }
+.review-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+.examples-box { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }
+.vp-canvas.picking { pointer-events: auto; cursor: crosshair; }
+.action-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+.action-tabs button { padding-left: 4px; padding-right: 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

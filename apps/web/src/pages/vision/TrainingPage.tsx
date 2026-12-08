@@ -8,9 +8,10 @@ import { FramesPanel } from '../../components/vision/FramesPanel';
 import { DatasetsPanel } from '../../components/vision/DatasetsPanel';
 import { TrainPanel } from '../../components/vision/TrainPanel';
 import { ModelsPanel } from '../../components/vision/ModelsPanel';
+import { ActionsPanel } from '../../components/vision/ActionsPanel';
 
-type Tab = 'module' | 'frames' | 'datasets' | 'train' | 'models';
-const TABS: [Tab, string][] = [['frames', 'Fotogramas'], ['datasets', 'Datasets'], ['train', 'Entrenar'], ['models', 'Modelos'], ['module', 'Módulo']];
+type Tab = 'module' | 'frames' | 'datasets' | 'train' | 'models' | 'actions';
+const TABS: [Tab, string][] = [['frames', 'Fotogramas'], ['datasets', 'Datasets'], ['train', 'Entrenar'], ['models', 'Modelos'], ['actions', 'Acciones'], ['module', 'Módulo']];
 
 /** Visión → Entrenamiento: everything needed to train the ball / player / net detector, without notebooks. */
 export function TrainingPage() {
@@ -31,7 +32,7 @@ export function TrainingPage() {
   return (
     <div className="page vision">
       <PageHeader eyebrow="Visión" title="Entrenamiento"
-        subtitle="Entrena el detector de balón, jugadores y red con tus propios videos de cámara fija."
+        subtitle="Entrena el detector de balón, jugadores y red, y los motores de acciones, con tus propios videos."
         actions={<div className="vision-head-badges">
           {mod.data && !ready && <span className="badge badge-warning" data-testid="module-state">Módulo sin instalar</span>}
           {ready && gpu && (gpu.cuda
@@ -51,6 +52,7 @@ export function TrainingPage() {
       {tab === 'datasets' && <DatasetsPanel canEdit={canEdit} status={st.data ?? null} />}
       {tab === 'train' && <TrainPanel canEdit={canEdit} status={st.data ?? null} />}
       {tab === 'models' && <ModelsPanel canEdit={canEdit} />}
+      {tab === 'actions' && <ActionsPanel canEdit={canEdit} />}
     </div>
   );
 }

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Field, Segmented, StatTile } from '../ui';
-import { fmt3, fmtEta, isActive, visionApi, type EpochPoint, type Job, type ServiceStatus, type TrainParams } from '../../lib/vision';
+import { ACTION_KEYS, ACTION_LABEL, fmt3, fmtEta, isActive, visionApi, type EpochPoint, type Family, type GpuNow, type Job, type ServiceStatus, type TrainParams } from '../../lib/vision';
 import { EpochChart } from './EpochChart';
 import { JobBadge, Progress, useJobs, VisionAlert } from './common';
 
 const SIZE_HINT = { n: 'Rápido, menos preciso', s: 'Recomendado para 8 GB', m: 'Más preciso y más lento' } as const;
+const ACTION_SIZE_HINT = { n: 'Más rápido; probablemente menos preciso en defensa', s: 'El elegido para Acciones: cabe en 8 GB y sirve para el vivo',
+  m: 'Solo si YOLO11s falla en defensa o en vista lateral (más lento)' } as const;
 
 /** New training (basic + advanced), the live view of the current one, and the training history. */
 export function TrainPanel({ canEdit, status }: { canEdit: boolean; status: ServiceStatus | null }) {
@@ -75,44 +77,59 @@ function RetrainCard({ status, disabled, onStart }: { status: ServiceStatus; dis
 
 function TrainForm({ status, busy, onStart }: { status: ServiceStatus; busy: boolean; onStart: (p: Partial<TrainParams>) => void }) {
   const ds = useQuery({ queryKey: ['vision-datasets'], queryFn: visionApi.datasets });
-  const [p, setP] = useState<TrainParams>(() => ({ ...status.defaults, base: status.active ? 'active' : 'coco' }));
+  const fam = (k: Family) => status.families?.find((f) => f.key === k);
+  const initial = (k: Family): TrainParams => ({ ...(fam(k)?.defaults ?? status.defaults), family: k, base: fam(k)?.active ?? (k === 'deteccion' && status.active) ? 'active' : 'coco' });
+  const [p, setP] = useState<TrainParams>(() => initial('deteccion'));
   const [autoBatch, setAutoBatch] = useState(true);
   const [picked, setPicked] = useState<string[] | null>(null);
-  const datasets = ds.data?.datasets ?? [];
-  const chosen = picked ?? datasets.map((d) => d.id);
+  const actions = p.family === 'acciones';
+  const datasets = (ds.data?.datasets ?? []).filter((d) => (d.family ?? 'deteccion') === p.family);
+  const chosen = (picked ?? datasets.map((d) => d.id)).filter((id) => datasets.some((d) => d.id === id));
+  const activeOfFamily = fam(p.family)?.active ?? (actions ? null : status.active?.id ?? null);
   useEffect(() => { if (p.base === 'tobio-ball' && p.size !== 'n') setP((x) => ({ ...x, size: 'n' })); }, [p.base, p.size]);
   const set = <K extends keyof TrainParams>(k: K, v: TrainParams[K]) => setP((x) => ({ ...x, [k]: v }));
   const num = (k: keyof TrainParams, v: string) => set(k, Number(v) as never);
   const own = status.labels.reviewed + (p.includeUnreviewed ? status.labels.prelabeled : 0);
   const imported = datasets.filter((d) => chosen.includes(d.id)).reduce((s, d) => s + (d.counts ? d.counts.train + d.counts.val : 0), 0);
-  const total = (p.includeOwn ? own : 0) + imported;
-  const ready = total >= 2;
+  const total = (p.includeOwn && !actions ? own : 0) + imported;
+  const ready = total >= 2 && !status.live;
 
   return (
     <section className="panel" data-testid="train-form">
-      <div className="panel-head"><h2>Nuevo entrenamiento</h2></div>
+      <div className="panel-head"><h2>Nuevo entrenamiento</h2><div className="spacer" />
+        <Segmented label="Qué entrenar" value={p.family} onChange={(v) => { setP(initial(v)); setPicked(null); }} testId="train-family"
+          options={[{ value: 'deteccion', label: 'Detección (balón, jugador, red)' }, { value: 'acciones', label: 'Acciones' }]} />
+      </div>
       <div className="panel-body stack">
+        {status.live && <div className="alert alert-warning" data-testid="train-live">«En vivo» está activo: los entrenamientos no se inician mientras dure.</div>}
+        {actions && <div className="alert alert-info" data-testid="train-actions-note">
+          Antes de empezar, la app comprueba con <b>nvidia-smi</b> que la GPU está disponible y que PyTorch la usa (sin GPU no se entrena Acciones).
+          Al terminar la primera época verás su tiempo real y el total estimado. La versión que salga se evalúa sola en tus videos de validación: <b>esa es la métrica que cuenta</b>.
+        </div>}
         <div className="train-grid">
           <fieldset className="train-block">
             <legend>Datos</legend>
-            <label className="check"><input type="checkbox" checked={p.includeOwn} onChange={(e) => set('includeOwn', e.target.checked)} /> Mis fotogramas revisados <b className="num">{status.labels.reviewed}</b></label>
-            <label className="check"><input type="checkbox" checked={p.includeUnreviewed} disabled={!p.includeOwn} onChange={(e) => set('includeUnreviewed', e.target.checked)} /> Incluir pre-etiquetados sin revisar <span className="num faint">{status.labels.prelabeled}</span></label>
-            {p.includeUnreviewed && <div className="vision-hint">Los pre-etiquetados pueden tener errores: el modelo aprendería esos errores.</div>}
+            {!actions && <>
+              <label className="check"><input type="checkbox" checked={p.includeOwn} onChange={(e) => set('includeOwn', e.target.checked)} /> Mis fotogramas revisados <b className="num">{status.labels.reviewed}</b></label>
+              <label className="check"><input type="checkbox" checked={p.includeUnreviewed} disabled={!p.includeOwn} onChange={(e) => set('includeUnreviewed', e.target.checked)} /> Incluir pre-etiquetados sin revisar <span className="num faint">{status.labels.prelabeled}</span></label>
+              {p.includeUnreviewed && <div className="vision-hint">Los pre-etiquetados pueden tener errores: el modelo aprendería esos errores.</div>}
+            </>}
+            {actions && !datasets.length && <div className="faint">Importa primero un dataset de acciones en «Datasets».</div>}
             {datasets.map((d) => (
               <label key={d.id} className="check"><input type="checkbox" checked={chosen.includes(d.id)} onChange={(e) => setPicked(e.target.checked ? [...chosen, d.id] : chosen.filter((x) => x !== d.id))} />
                 {d.name} <span className="num faint">{d.counts ? d.counts.train + d.counts.val : 0}</span></label>
             ))}
-            <div className="faint">Total: <b className="num">{total}</b> imágenes · {Math.round(p.valRatio * 100)} % para validación.</div>
+            <div className="faint">Total: <b className="num">{total}</b> imágenes{actions ? ' · validación: la división agrupada de cada dataset' : ` · ${Math.round(p.valRatio * 100)} % para validación`}.</div>
           </fieldset>
           <fieldset className="train-block">
             <legend>Modelo</legend>
             <Segmented label="Tamaño" value={p.size} onChange={(v) => set('size', v)} options={(['n', 's', 'm'] as const).map((s) => ({ value: s, label: `YOLO11${s}` }))} />
-            <div className="faint">{SIZE_HINT[p.size]}</div>
+            <div className="faint">{(actions ? ACTION_SIZE_HINT : SIZE_HINT)[p.size]}</div>
             <Field label="Punto de partida">
               <select className="input" value={p.base} onChange={(e) => set('base', e.target.value as TrainParams['base'])} data-testid="train-base">
                 <option value="coco">Preentrenado en COCO (recomendado la primera vez)</option>
-                {status.active && <option value="active">Versión activa ({status.active.id})</option>}
-                <option value="tobio-ball" disabled={!status.base.find((b) => b.key === 'ball')?.present}>Balón de Tobio (solo n)</option>
+                {activeOfFamily && <option value="active">Versión activa ({activeOfFamily})</option>}
+                {!actions && <option value="tobio-ball" disabled={!status.base.find((b) => b.key === 'ball')?.present}>Balón de Tobio (solo n)</option>}
                 <option value="scratch">Desde cero (no recomendado)</option>
               </select>
             </Field>
@@ -123,7 +140,7 @@ function TrainForm({ status, busy, onStart }: { status: ServiceStatus; busy: boo
               <Field label="Épocas"><input className="input" type="number" min={1} max={1000} value={p.epochs} onChange={(e) => num('epochs', e.target.value)} data-testid="train-epochs" /></Field>
               <Field label="Tamaño de imagen">
                 <select className="input" value={p.imgsz} onChange={(e) => num('imgsz', e.target.value)} data-testid="train-imgsz">
-                  {[320, 480, 640, 960, 1280].map((v) => <option key={v} value={v}>{v} px{v === 960 ? ' (recomendado: balón pequeño)' : ''}</option>)}
+                  {[320, 480, 640, 960, 1280].map((v) => <option key={v} value={v}>{v} px{!actions && v === 960 ? ' (recomendado: balón pequeño)' : actions && v === 640 ? ' (el del dataset)' : ''}</option>)}
                 </select>
               </Field>
               <Field label="Lote (batch)">
@@ -160,9 +177,9 @@ function TrainForm({ status, busy, onStart }: { status: ServiceStatus; busy: boo
         </details>
         <div className="train-submit">
           <span className="faint">{ready
-            ? <>Se entrenará <b>YOLO11{p.size}</b> durante hasta <b>{p.epochs}</b> épocas a {p.imgsz} px con {total} imágenes, en {status.gpu.cuda ? status.gpu.device : 'la CPU'}. Puedes cancelarlo y reanudarlo.</>
-            : 'Hacen falta al menos 2 imágenes etiquetadas (fotogramas revisados o un dataset importado).'}</span>
-          <button className="btn btn-primary" disabled={!ready || busy} onClick={() => onStart({ ...p, batch: autoBatch ? -1 : p.batch, datasets: chosen })} data-testid="train-start">
+            ? <>Se entrenará <b>YOLO11{p.size}</b>{actions ? ' de acciones' : ''} durante hasta <b>{p.epochs}</b> épocas a {p.imgsz} px con {total} imágenes, en {status.gpu.cuda ? status.gpu.device : 'la CPU'}. Puedes cancelarlo y reanudarlo.</>
+            : status.live ? '«En vivo» está activo.' : actions ? 'Hace falta un dataset de acciones importado.' : 'Hacen falta al menos 2 imágenes etiquetadas (fotogramas revisados o un dataset importado).'}</span>
+          <button className="btn btn-primary" disabled={!ready || busy} onClick={() => onStart({ ...p, batch: autoBatch ? -1 : p.batch, datasets: chosen, includeOwn: actions ? false : p.includeOwn })} data-testid="train-start">
             {busy ? 'Ya hay un entrenamiento en curso' : 'Entrenar'}
           </button>
         </div>
@@ -189,6 +206,8 @@ function JobView({ jobId, canEdit, onError }: { jobId: string; canEdit: boolean;
   const last = series[series.length - 1];
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); void q.refetch(); void qc.invalidateQueries({ queryKey: ['vision-jobs'] }); } catch (e) { onError(e); } };
   const resumable = job.kind === 'train' && ['canceled', 'interrupted', 'error'].includes(job.status) && series.length > 0;
+  const actions = job.params?.family === 'acciones';
+  const weak = last?.perClass?.defense;
 
   return (
     <section className="panel" data-testid="train-job">
@@ -199,22 +218,32 @@ function JobView({ jobId, canEdit, onError }: { jobId: string; canEdit: boolean;
       </div>
       <div className="panel-body stack">
         {job.status === 'error' && job.error && <div className="alert alert-error"><b>{job.error.message}</b>{job.error.hint && <div className="vision-hint">{job.error.hint}</div>}</div>}
-        {job.status === 'done' && job.result?.versionId && <div className="alert alert-success">Listo: se guardó la versión <b>{job.result.versionId}</b>. Revísala y actívala en «Modelos».</div>}
+        {job.status === 'done' && job.result?.versionId && <div className="alert alert-success">Listo: se guardó la versión <b>{actions ? `Acciones ${job.result.versionId}` : job.result.versionId}</b>.
+          {actions ? <> {job.result.misVideos?.frames ? <>En tus videos de validación ({job.result.misVideos.frames} fotogramas): mAP50 <b>{fmt3(job.result.misVideos.metrics?.map50)}</b>, recall <b>{fmt3(job.result.misVideos.metrics?.recall)}</b>. Detalle por acción en «Acciones».</>
+            : <>Sin evaluación propia: {job.result.misVideos?.skipped ?? 'reserva un video para validación y etiqueta sus acciones'}.</>}</> : ' Revísala y actívala en «Modelos».'}</div>}
+        <GpuLine job={job} />
         <div className="kpis train-kpis">
           <StatTile label="Época" value={last ? `${last.epoch} / ${last.epochs}` : job.progress?.epoch ? `${job.progress.epoch}` : '—'} />
           <StatTile label="mAP50" value={fmt3(last?.map50)} hint="Calidad global de detección (0–1)" />
-          <StatTile label="Balón: precisión / recall" value={last?.ball ? `${fmt3(last.ball.precision)} / ${fmt3(last.ball.recall)}` : '—'} hint="Recall = balones encontrados de los que hay" />
+          {actions
+            ? <StatTile label="Defensa: precisión / recall" value={weak ? `${fmt3(weak.precision)} / ${fmt3(weak.recall)}` : '—'} hint="La clase más débil (validación del dataset)" />
+            : <StatTile label="Balón: precisión / recall" value={last?.ball ? `${fmt3(last.ball.precision)} / ${fmt3(last.ball.recall)}` : '—'} hint="Recall = balones encontrados de los que hay" />}
           <StatTile label="Tiempo restante" value={isActive(job) ? fmtEta(job.progress?.eta) : '—'} hint={last?.gpuMemGb ? `GPU: ${last.gpuMemGb} GB en uso` : undefined} />
         </div>
         {isActive(job) && <><Progress value={job.progress?.pct} label="Progreso del entrenamiento" /><div className="faint" data-testid="train-message">{job.progress?.message}</div></>}
-        {job.dataset && <div className="faint">Datos: {job.dataset.train} imágenes de entrenamiento · {job.dataset.val} de validación · cajas: {job.dataset.boxes.ball} balón, {job.dataset.boxes.player} jugador, {job.dataset.boxes.net} red.</div>}
+        {job.dataset && <div className="faint">Datos: {job.dataset.train} imágenes de entrenamiento · {job.dataset.val} de validación · cajas: {actions
+          ? ACTION_KEYS.map((k) => `${job.dataset!.boxes[k] ?? 0} ${ACTION_LABEL[k].toLowerCase()}`).join(', ')
+          : `${job.dataset.boxes.ball} balón, ${job.dataset.boxes.player} jugador, ${job.dataset.boxes.net} red`}.</div>}
         <div className="vcharts">
           <EpochChart title="Pérdida" testId="chart-loss" epochs={charts.epochs} format={(v) => v.toFixed(2)}
             series={[{ label: 'Entrenamiento', color: 'var(--series-1)', values: charts.trainLoss }, { label: 'Validación', color: 'var(--series-2)', values: charts.valLoss }]} />
           <EpochChart title="mAP" testId="chart-map" epochs={charts.epochs} yMax={1} format={(v) => v.toFixed(2)}
             series={[{ label: 'mAP50', color: 'var(--series-1)', values: charts.map50 }, { label: 'mAP50-95', color: 'var(--series-2)', values: charts.map }]} />
-          <EpochChart title="Balón" testId="chart-ball" epochs={charts.epochs} yMax={1} format={(v) => v.toFixed(2)}
-            series={[{ label: 'Precisión', color: 'var(--series-1)', values: charts.ballP }, { label: 'Recall', color: 'var(--series-2)', values: charts.ballR }]} />
+          {actions
+            ? <EpochChart title="Defensa (la clase débil)" testId="chart-defense" epochs={charts.epochs} yMax={1} format={(v) => v.toFixed(2)}
+                series={[{ label: 'Precisión', color: 'var(--series-1)', values: series.map((x) => x.perClass?.defense?.precision ?? null) }, { label: 'Recall', color: 'var(--series-2)', values: series.map((x) => x.perClass?.defense?.recall ?? null) }]} />
+            : <EpochChart title="Balón" testId="chart-ball" epochs={charts.epochs} yMax={1} format={(v) => v.toFixed(2)}
+                series={[{ label: 'Precisión', color: 'var(--series-1)', values: charts.ballP }, { label: 'Recall', color: 'var(--series-2)', values: charts.ballR }]} />}
         </div>
         {series.length > 0 && (
           <details className="train-table">
@@ -237,6 +266,23 @@ function JobView({ jobId, canEdit, onError }: { jobId: string; canEdit: boolean;
         </details>
       </div>
     </section>
+  );
+}
+
+const gb = (mb: number | null | undefined) => (mb == null ? '—' : `${(mb / 1024).toFixed(1)} GB`);
+
+/** What nvidia-smi saw before starting and while training, and the real time of the first epoch. */
+function GpuLine({ job }: { job: Job }) {
+  const pr = job.progress ?? {};
+  const chk = pr.gpuCheck;
+  const now: GpuNow | undefined = pr.gpu;
+  if (!chk && !now && !pr.firstEpochS) return null;
+  return (
+    <div className="gpu-line" data-testid="train-gpu">
+      {chk?.nvidiaSmi && <span>nvidia-smi: <b>{chk.nvidiaSmi.name}</b> · controlador {chk.nvidiaSmi.driver} · {gb(chk.nvidiaSmi.memTotalMb)} · PyTorch {chk.torchCuda ? 'usa la GPU' : 'NO usa la GPU'}</span>}
+      {now && isActive(job) && <span>Ahora: GPU al <b className="num">{now.utilPct ?? '—'} %</b> · {gb(now.memUsedMb)} de {gb(now.memTotalMb)}</span>}
+      {pr.firstEpochS != null && <span data-testid="train-first-epoch">Primera época: <b className="num">{fmtEta(pr.firstEpochS)}</b> · total estimado: <b className="num">{fmtEta(pr.estimatedTotalS)}</b></span>}
+    </div>
   );
 }
 

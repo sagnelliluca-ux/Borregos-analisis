@@ -74,11 +74,11 @@ export function StatTile({ label, value, hint, accent }: { label: string; value:
   );
 }
 
-export function Segmented<T extends string | number>({ value, options, onChange, label }: {
-  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string;
+export function Segmented<T extends string | number>({ value, options, onChange, label, testId }: {
+  value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string; testId?: string;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={label}>
+    <div className="segmented" role="group" aria-label={label} data-testid={testId}>
       {options.map((o) => (
         <button key={String(o.value)} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
       ))}

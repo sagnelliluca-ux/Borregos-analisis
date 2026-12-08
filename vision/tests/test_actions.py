@@ -140,7 +140,7 @@ def test_action_dataset_is_its_own_family_split_by_groups(tmp_path):
     assert meta["family"] == "acciones" and meta["license"] == "CC BY 4.0"
     assert meta["mapping"] == {"0": "block", "1": "defense", "2": "serve", "3": "set", "4": "spike"}
     assert meta["splitMode"] == "agrupada" and meta["split"]["groups"] == 3 and meta["split"]["leakage"] == 0
-    assert meta["counts"]["train"] + meta["counts"]["val"] == 18 and meta["counts"]["val"] in (6, 12)
+    assert meta["counts"]["train"] == 12 and meta["counts"]["val"] == 6  # one source of three, never more than 35 %
     assert sum(meta["counts"]["boxes"].values()) == 18
     st = dataset.build(p, "acc", include_own=True, datasets=[meta["id"]], family="acciones")
     assert st["family"] == "acciones" and st["sources"]["own"] == 0 and st["train"] + st["val"] == 18
@@ -394,12 +394,17 @@ def test_examples_counts_validation_and_crops(lib):
     assert c.post("/library/vid-1/examples", json={"ms": 400, "box": [0.1, 0.1, 0.2, 0.2], "action": "volley"}).status_code == 400
     c.post("/library/vid-2/examples", json={"ms": 800, "box": [0.6, 0.5, 0.7, 0.85], "action": "set"})
     c.put("/library/vid-2/validation", json={"reserved": True})
-    cnt = c.get("/actions/examples").json()["counts"]
+    lst = c.get("/library/examples?ids=vid-1,vid-2").json()
+    assert {e["videoId"] for e in lst["examples"]} == {"vid-1", "vid-2"}
+    assert [e["videoId"] for e in c.get("/library/examples?ids=vid-2").json()["examples"]] == ["vid-2"]
+    cnt = lst["counts"]
     assert cnt["perAction"]["set"] == {"label": "Colocación", "prototypes": 1, "withPose": 0, "validation": 1}
     assert cnt["validationVideos"] == ["vid-2"] and cnt["validationFrames"] == 1 and not cnt["readyForPose"]
-    assert c.patch(f"/actions/examples/{ex['id']}", json={"action": "spike"}).json()["example"]["label"] == "Ataque"
-    assert c.get(f"/actions/examples/{ex['id']}/image").status_code == 200
-    assert c.delete(f"/actions/examples/{ex['id']}").status_code == 200
+    assert c.patch(f"/library/vid-1/examples/{ex['id']}", json={"action": "spike"}).json()["example"]["label"] == "Ataque"
+    assert c.get(f"/library/vid-1/examples/{ex['id']}/image").status_code == 200
+    assert c.get(f"/library/vid-2/examples/{ex['id']}/image").status_code == 404  # not that video's example
+    assert c.delete(f"/library/vid-2/examples/{ex['id']}").status_code == 404
+    assert c.delete(f"/library/vid-1/examples/{ex['id']}").status_code == 200
     assert not (p.examples_dir / f"{ex['id']}.jpg").exists() and not (p.examples_frames / ex["frameImage"]).exists()
     st = c.get("/actions/status").json()
     assert {e["key"] for e in st["engines"]} == {"vv-original", "pose"} and st["defaultDetector"] is None

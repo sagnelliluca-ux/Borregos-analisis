@@ -40,7 +40,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         if live:
             out.update(state=live["status"], jobId=live["id"], progress=live.get("progress"))
         elif a:
-            out["state"] = "done" if a["model"]["version"] == active else "stale"
+            out["state"] = "done" if not active or a["model"]["version"] == active else "stale"
         elif last_err:
             out.update(state="error", error=last_err.get("error"), jobId=last_err["id"])
         else:

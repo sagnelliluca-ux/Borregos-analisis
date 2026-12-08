@@ -7,7 +7,7 @@ import { JobLine, useJobWatch, VisionAlert } from './common';
 /** Model versions: metrics, change against the previous one, activation (and rollback), fair comparison. */
 export function ModelsPanel({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['vision-models'], queryFn: visionApi.versions });
+  const q = useQuery({ queryKey: ['vision-models'], queryFn: () => visionApi.versions() });
   const [err, setErr] = useState<unknown>(null);
   const [pick, setPick] = useState<string[]>([]);
   const [evalJob, setEvalJob] = useState<string | null>(null);

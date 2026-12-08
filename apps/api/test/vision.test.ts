@@ -139,11 +139,24 @@ w.release()`]);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/calibration`, headers: oh })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/analyses?ids=${row.id}`, headers: oh })).json().analyses).toEqual({});
       expect((await app.inject({ method: 'POST', url: '/api/vision/bench', headers: { ...oh, 'content-type': 'application/json' }, payload: { videoId: row.id } })).statusCode).toBe(404);
+      // Action examples and actions: same rule (by video).
+      const ex = await app.inject({ method: 'POST', url: `/api/vision/library/${row.id}/examples`, headers: { ...h, 'content-type': 'application/json' },
+        payload: { ms: 400, box: [0.2, 0.4, 0.3, 0.9], action: 'set' } });
+      expect(ex.statusCode, ex.body).toBe(200);
+      const eid = ex.json().example.id;
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/examples?ids=${row.id}`, headers: h })).json().examples.map((e: any) => e.id)).toEqual([eid]);
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/examples?ids=${row.id}`, headers: oh })).json().examples).toEqual([]);
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/examples/${eid}/image`, headers: oh })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/actions`, headers: oh })).statusCode).toBe(404);
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/actions`, headers: h })).json()).toMatchObject({ chain: null, reserved: false });
       // Deleting the video deletes its .vision folder too.
       expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`, 'calibration.json'))).toBe(true);
       const del = await app.inject({ method: 'DELETE', url: `/api/videos/${row.id}`, headers: { cookie: c.cookie } });
       expect(del.statusCode, del.body).toBe(200);
       expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`))).toBe(false);
+      // …and its action examples.
+      const after = await app.inject({ method: 'GET', url: '/api/vision/actions/status', headers: h });
+      expect(after.json().counts.perAction.set.prototypes).toBe(0);
     }
     expect((await c.get('/api/vision/module')).data.state).toBe('running');
   }, 120_000);

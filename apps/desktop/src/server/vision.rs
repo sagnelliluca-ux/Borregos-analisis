@@ -489,7 +489,7 @@ async fn forward(State(s): State<St>, u: User, req: Request) -> ApiResult<Respon
     let mut sub = pq.strip_prefix("/api/vision").unwrap_or(&pq).to_string();
     let (path, query) = sub.split_once('?').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((sub.clone(), String::new()));
     // Videoteca videos: only the organisation's own.
-    if path == "/library/analyses" {
+    if path == "/library/analyses" || path == "/library/examples" {
         let ids: Vec<String> = query.split('&').find_map(|kv| kv.strip_prefix("ids=")).unwrap_or("").split(',').map(String::from).collect();
         let own = own_ids(&s, &u.org_id, &ids);
         sub = format!("{path}?ids={}", ids.into_iter().filter(|i| own.contains(i)).collect::<Vec<_>>().join(","));
@@ -556,7 +556,9 @@ mod tests {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
         assert!(REQUIREMENTS.contains("ultralytics==") && REQUIREMENTS.contains("lap"));
-        for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py"] {
+        for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py",
+                  "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py", "actions/split.py",
+                  "actions/contacts.py", "actions/pose.py", "actions/detector.py", "actions/chain.py", "actions/validation.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
         assert!(TOBIO.get_file("services/court_estimator.py").is_some());

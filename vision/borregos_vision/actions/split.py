@@ -24,6 +24,7 @@ import numpy as np
 
 THRESHOLDS = (10, 8, 6, 4, 3, 2)
 MAX_GROUP = 0.40
+MAX_VAL = 0.35
 K_NEIGHBOURS = 8
 _POP = np.array([bin(i).count("1") for i in range(256)], np.uint8)
 
@@ -163,12 +164,15 @@ def assign(names: list[str], gid: list[int], classes_of: list[set[int]], val_rat
             val.discard(max(groups, key=bucket))
     classes_in = {g: set().union(*[classes_of[i] for i in idx]) for g, idx in groups.items()}
     all_classes = set().union(*classes_in.values()) if classes_in else set()
+    cap = max(val_ratio, MAX_VAL) * len(names)  # covering every class never takes validation past this
     for c in sorted(all_classes):
         if any(c in classes_in[g] for g in val):
             continue
         holders = [g for g in groups if c in classes_in[g] and g not in val]
         if len(holders) > 1:
-            val.add(min(holders, key=lambda g: (len(groups[g]), bucket(g))))
+            g = min(holders, key=lambda g: (len(groups[g]), bucket(g)))
+            if sum(len(groups[x]) for x in val) + len(groups[g]) <= cap:
+                val.add(g)
     return ["val" if gid[i] in val else "train" for i in range(len(names))]
 
 

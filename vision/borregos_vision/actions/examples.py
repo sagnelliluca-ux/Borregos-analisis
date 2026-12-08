@@ -157,6 +157,22 @@ def delete(p: Paths, eid: str) -> None:
             (p.examples_frames / e["frameImage"]).unlink(missing_ok=True)
 
 
+def prune_deleted_videos(p: Paths, videos_dir: Path | None) -> int:
+    """Examples of a Videoteca video that was deleted go with it (like its .vision folder)."""
+    if not videos_dir:
+        return 0
+    idx = _index(p)
+    gone = [eid for eid, e in idx.items() if not (videos_dir / f"{e['videoId']}.bin").exists()]
+    for eid in gone:
+        delete(p, eid)
+    if gone:
+        with LOCK:
+            vids = {e["videoId"] for e in _index(p).values()}
+            keep = [v for v in validation_videos(p) if (videos_dir / f"{v}.bin").exists() or v in vids]
+            write_json(p.validation_file, {"videos": keep, "updatedAt": now_iso()})
+    return len(gone)
+
+
 def set_keypoints(p: Paths, updates: dict[str, tuple[list | None, str]]) -> None:
     with LOCK:
         idx = _index(p)

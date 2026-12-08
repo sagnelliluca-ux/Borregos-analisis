@@ -81,7 +81,7 @@ export default async function visionRoutes(app: FastifyInstance, opts: { vision:
     let sub = req.url.replace(/^\/api\/vision/, '') || '/';
     let jsonBody: string | null = null;
     const u = new URL(sub, 'http://x');
-    if (u.pathname === '/library/analyses') {
+    if (u.pathname === '/library/analyses' || u.pathname === '/library/examples') {
       const ids = (u.searchParams.get('ids') ?? '').split(',').filter(Boolean);
       const own = await ownIds(req.user_.orgId, ids);
       u.searchParams.set('ids', ids.filter((i) => own.has(i)).join(','));

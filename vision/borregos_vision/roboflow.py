@@ -172,7 +172,10 @@ def import_zip(p: Paths, zip_path: Path, *, name: str, source: dict, progress: C
             "splitMode": "agrupada", "license": read_license(raw)}
     write_json(root / "dataset.json", meta)
     progress(0.5, "Dividiendo por origen y similitud")
-    return apply_mapping(p, did, meta["mapping"], progress=lambda f, m: progress(0.5 + 0.45 * f, m))
+    out = apply_mapping(p, did, meta["mapping"], progress=lambda f, m: progress(0.5 + 0.45 * f, m))
+    c = out["counts"]
+    progress(1.0, f"Importado: {c['train']} imágenes de entrenamiento y {c['val']} de validación")
+    return out
 
 
 def _split_dirs(base: Path) -> dict[str, list[Path]]:
