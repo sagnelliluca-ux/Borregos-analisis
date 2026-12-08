@@ -126,6 +126,32 @@ def test_import_zip_mapping_and_build(data_dir, tmp_path, video):
         dataset.build(p, "b3", include_own=False, datasets=[])
 
 
+def test_split_never_empties_train(data_dir, video):
+    """A short clip is one 30 s block: whatever the video id or seed, both sides get frames."""
+    p = Paths(data_dir).ensure()
+    for _ in range(6):  # new video ids → different hash buckets
+        v = frames.add_video(p, video, "P", link=True)
+        frames.extract(p, v["id"], every=10)
+        for f in frames.list_frames(p, video_id=v["id"]):
+            labels.set_labels(p, f["id"], [], status="reviewed")
+        for seed in range(5):
+            st = dataset.build(p, f"s{v['id']}{seed}", seed=seed)
+            assert st["train"] >= 1 and st["val"] >= 1
+        frames.delete_video(p, v["id"], delete_frames=True)
+    # Many blocks (two long videos): split by block, both sides filled.
+    p2 = Paths(data_dir / "b").ensure()
+    import json
+    idx = {}
+    for vid in ("va", "vb"):
+        for k in range(12):
+            fid = f"{vid}_{k * 31000:09d}"
+            (p2.own_images / f"{fid}.jpg").write_bytes(b"x")
+            idx[fid] = {"id": fid, "videoId": vid, "ms": k * 31000, "status": "reviewed"}
+    (p2.frames_index).write_text(json.dumps(idx))
+    st = dataset.build(p2, "many", seed=1)
+    assert st["train"] + st["val"] == 24 and 2 <= st["val"] <= 12
+
+
 def test_roboflow_download_against_fake_api(data_dir, tmp_path, monkeypatch):
     p = Paths(data_dir).ensure()
     z = _make_rf_zip(tmp_path / "served.zip")

@@ -48,17 +48,21 @@ def build(p: Paths, build_id: str, *, include_own: bool = True, include_unreview
             groups.setdefault(f"{f['videoId']}:{f['ms'] // BLOCK_MS}", []).append(img.as_posix())
             count(p.own_labels / f"{f['id']}.txt")
         keys = sorted(groups)
-        val_keys = {k for k in keys if _val_bucket(k, seed) < val_ratio}
-        # Never leave one side empty when there are at least two blocks (or two frames in a single block).
-        if keys and not val_keys and len(keys) > 1:
-            val_keys = {min(keys, key=lambda k: _val_bucket(k, seed))}
-        if keys and val_keys == set(keys) and len(keys) > 1:
-            val_keys.discard(max(keys, key=lambda k: _val_bucket(k, seed)))
-        for k in keys:
-            (val if k in val_keys else train).extend(groups[k])
-        if len(keys) == 1 and not val and len(train) > 1:  # one block only: hold out its last frames
-            cut = max(1, round(len(train) * val_ratio))
-            val, train = train[-cut:], train[:-cut]
+        if len(keys) == 1:
+            # One block only (a short clip): hold out its last frames, never the whole block.
+            block = sorted(groups[keys[0]])
+            cut = max(1, round(len(block) * val_ratio)) if len(block) > 1 else 0
+            train.extend(block[:len(block) - cut])
+            val.extend(block[len(block) - cut:])
+        else:
+            val_keys = {k for k in keys if _val_bucket(k, seed) < val_ratio}
+            # Never leave one side empty.
+            if not val_keys:
+                val_keys = {min(keys, key=lambda k: _val_bucket(k, seed))}
+            if val_keys == set(keys):
+                val_keys.discard(max(keys, key=lambda k: _val_bucket(k, seed)))
+            for k in keys:
+                (val if k in val_keys else train).extend(groups[k])
         sources["own"] = sum(len(g) for g in groups.values())
 
     for did in datasets or []:
