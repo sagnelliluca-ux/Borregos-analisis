@@ -124,6 +124,7 @@ cambiar de pestaña o de sección.
   - Inicio y Partidos (sin título de grupo);
   - **Plantel**: Equipos, Jugadores;
   - **Video**: Análisis de video, Videoteca;
+  - **Visión**: Entrenamiento (añadido el 8 dic 2026 con la Fase 1 de visión; ver [`docs/VISION.md`](docs/VISION.md));
   - **Administración**: Centro de control, Ajustes.
   
   En celular sigue siendo la fila superior.

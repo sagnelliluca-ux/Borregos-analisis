@@ -37,7 +37,7 @@ export function ModulePanel({ module: m, status, canEdit, onChanged }: { module:
               <div className="vision-gpu-probe" data-testid="gpu-probe">
                 {gpu.isLoading ? 'Buscando la tarjeta gráfica…' : gpu.data?.gpu
                   ? <>Tarjeta detectada: <b>{gpu.data.gpu}</b> (controlador {gpu.data.driver}). Se instalará <b>{gpu.data.torch.label}</b>.</>
-                  : <>No se detectó una GPU NVIDIA: se instalará {gpu.data?.torch.label ?? 'PyTorch para CPU'}. Entrenar en CPU funciona, pero es muy lento.</>}
+                  : <>No se detectó una GPU NVIDIA: se instalará PyTorch para CPU. Entrenar en CPU funciona, pero es muy lento. Si tienes una NVIDIA, actualiza su controlador y vuelve a abrir esta pestaña.</>}
               </div>
               {canEdit && <div className="row-wrap">
                 <button className="btn btn-primary" disabled={busy} onClick={() => act(() => visionApi.install())} data-testid="install-module">Instalar módulo de visión</button>
