@@ -5,6 +5,8 @@ request, and at most two models stay in memory (VRAM is shared with training and
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import threading
 import time
 from collections import OrderedDict
@@ -83,6 +85,9 @@ def load_weights(name: str, path, sha: str, imgsz: int, class_map_of, *, half: b
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return _CACHE[key]
+        # Shared GPU: check there is room before loading (weights in memory + its working memory, roughly 3× the file).
+        if dev != "cpu":
+            gpu.ensure_free(int(3 * Path(path).stat().st_size / 2**20) + 300, f"cargar «{name}»")
         model = YOLO(str(path), task=task) if task else YOLO(str(path))
         names = {int(k): str(v).lower() for k, v in model.names.items()}
         loaded = Loaded(name, sha, imgsz, half, dev, model, class_map_of(names))

@@ -115,6 +115,8 @@ class Paths:
     def validation_file(self) -> Path: return self.actions / "validacion.json"
     @property
     def live_file(self) -> Path: return self.root / "envivo.json"
+    @property
+    def components(self) -> Path: return self.root / "componentes"
 
     def ensure(self) -> "Paths":
         for p in (self.videos, self.own_images, self.own_labels, self.own_thumbs, self.imported, self.builds,

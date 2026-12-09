@@ -407,7 +407,7 @@ def test_examples_counts_validation_and_crops(lib):
     assert c.delete(f"/library/vid-1/examples/{ex['id']}").status_code == 200
     assert not (p.examples_dir / f"{ex['id']}.jpg").exists() and not (p.examples_frames / ex["frameImage"]).exists()
     st = c.get("/actions/status").json()
-    assert {e["key"] for e in st["engines"]} == {"vv-original", "pose"} and st["defaultDetector"] is None
+    assert {e["key"] for e in st["engines"]} == {"vv-original", "va-actions", "pose"} and st["defaultDetector"] is None
     assert [x["key"] for x in st["classes"]] == list(ACTION_CLASSES)
 
 
@@ -432,15 +432,15 @@ def test_actions_job_needs_an_analysis_and_writes_a_chain_with_reviews(lib, monk
     monkeypatch.setattr(engines, "load_detector", lambda p_, key: FakeLoaded())
     fms = {f["f"]: f["ms"] for f in frames}
 
-    def fake_run_frames(loaded, path, wanted, players_of, conf=0.25, **kw):
+    def fake_run_frames_multi(loadeds, path, wanted, players_of, conf=0.25, **kw):
         out = {}
         for fi in wanted:
             dets = []
             if 800 <= fms.get(fi, 0) <= 1200:
                 dets = detector.tie([(ACTION_CLASSES.index("spike"), 0.8, [0.16, 0.41, 0.29, 0.94])], players_of(fi))
             out[fi] = dets
-        return out
-    monkeypatch.setattr(detector, "run_frames", fake_run_frames)
+        return {k: dict(out) for k in loadeds}
+    monkeypatch.setattr(detector, "run_frames_multi", fake_run_frames_multi)
     c.put("/library/vid-1/calibration", json={"corners": CORNERS})
     j = wait_job(c, c.post("/library/vid-1/actions", json={"engine": "detector", "detector": "vv-original"}).json()["job"]["id"])
     assert j["status"] == "done", (j["error"], (p.logs / f"{j['id']}.error.txt").read_text()[-2000:] if j["error"] else "")

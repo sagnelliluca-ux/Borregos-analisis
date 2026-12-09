@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
-from . import CLASS_LABELS, CLASSES, FAMILIES, VERSION, family_of, frames, gpu, labels, library_api, live, models, prelabel, roboflow, train
+from . import CLASS_LABELS, CLASSES, FAMILIES, VERSION, components, family_of, frames, gpu, labels, library_api, live, models, prelabel, roboflow, train
 from .actions import api as actions_api
 from .errors import VisionError
 from .jobs import Ctx, Jobs
@@ -67,7 +67,9 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     jobs = Jobs(p, {
         "extract": h_extract, "prelabel": h_prelabel, "import": h_import, "download": h_download, "remap": h_remap,
         "train": lambda c: train.run(c, p), "evaluate": lambda c: train.evaluate(c, p),
-        **library_api.handlers(p, library), **actions_api.handlers(p, library),
+        "component": lambda c: (components.install if c.params.get("action") == "install" else components.remove)(c, p, c.params["key"]),
+        **library_api.handlers(p, library),
+        **actions_api.handlers(p, library, lambda kind, params, title: app.state.jobs.submit(kind, params, title)),
     })
     app.state.jobs = jobs
     app.state.paths = p
@@ -87,6 +89,25 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     @app.get("/health")
     def health():
         return {"ok": True, "version": VERSION}
+
+    # ───────────── Optional components (e.g. transformers for «Estado de juego») ─────────────
+    def component_job() -> dict | None:
+        return next((j for j in jobs.list() if j["kind"] == "component" and j["status"] in ("queued", "running")), None)
+
+    @app.get("/components")
+    def get_components():
+        return {"components": components.status(p), "job": component_job()}
+
+    @app.post("/components/{key}/{action}")
+    def component_action(key: str, action: str):
+        c = components.COMPONENTS.get(key)
+        if not c or action not in ("install", "remove"):
+            raise VisionError("bad_param", "Componente o acción desconocidos.")
+        running = component_job()
+        if running:
+            return {"job": running, "existing": True}
+        verb = "Instalar" if action == "install" else "Quitar"
+        return {"job": jobs.submit("component", {"key": key, "action": action}, f"{verb} el componente «{c['label']}»")}
 
     @app.get("/status")
     def status():

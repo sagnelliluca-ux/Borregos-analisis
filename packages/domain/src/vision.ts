@@ -28,7 +28,12 @@ export const VISION_SKILL_LABEL: Record<VisionSkill, string> = { serve: 'Saque',
 const SKILLS: VisionSkill[] = ['serve', 'reception', 'set', 'attack', 'block', 'dig'];
 
 export type CourtSide = 'near' | 'far';
-export type CandidateKind = 'contacto' | 'detector' | 'sin-jugador';
+/** contacto: a ball contact (the trigger); detector: a run of detector boxes on one player (engine «detector»);
+ * sin-jugador: a contact with nobody near; sin-contacto: a strong detector action no ball contact explains (only
+ * ever pending, never part of the sequence). */
+export type CandidateKind = 'contacto' | 'detector' | 'sin-jugador' | 'sin-contacto';
+/** One engine's best action on a candidate. */
+export interface EngineOpinion { engine: string; label: string; class: VisionClass; score: number }
 
 export interface VisionCandidate {
   id: string;
@@ -43,6 +48,12 @@ export interface VisionCandidate {
   box?: [number, number, number, number] | null;
   runnerUp?: { track: number; conf: number } | null;
   det?: Partial<Record<VisionClass, number>> | null;
+  /** Each detector's own opinion (combined engine with one or several detectors). */
+  dets?: Record<string, Partial<Record<VisionClass, number>> | null> | null;
+  /** The best action of each engine that had an opinion (detectors and pose). */
+  opinions?: EngineOpinion[] | null;
+  /** Engines that saw «defense» here and can tell a dig (volleyball_analytics only sees receptions). */
+  digBy?: string[] | null;
   pose?: { probs: Partial<Record<VisionClass, number>>; similarity: number; frames: number } | null;
   raw?: Partial<Record<VisionClass, number>> | null;
   /** After the reliability factors (weak action, side camera). */
@@ -54,7 +65,14 @@ export interface VisionChain {
   schemaVersion: number;
   videoId: string;
   createdAt: string;
-  engine: { mode: 'pose' | 'detector' | 'combined'; detector: { key: string; label: string; sha256: string; imgsz: number } | null; pose: { sha256: string; prototypes: Record<string, number> } | null };
+  engine: {
+    mode: 'pose' | 'detector' | 'combined';
+    detector: { key: string; label: string; sha256: string; imgsz: number } | null;
+    detectors?: { key: string; label: string; sha256: string; imgsz: number; origin?: string | null; partial?: Partial<Record<VisionClass, string>> }[];
+    /** false: no chosen engine can tell a dig (only volleyball_analytics, without pose). */
+    digCovered?: boolean;
+    pose: { sha256: string; prototypes: Record<string, number> } | null;
+  };
   view: 'fondo' | 'lateral' | 'desconocida';
   calibrated: boolean;
   reliability: { perClass: Record<VisionClass, number>; view: number; viewName: string; source: string };
@@ -80,6 +98,8 @@ export interface DecodedAction {
   level: ConfidenceLevel;
   status: DecodedStatus;
   reasons: string[];
+  /** Information that does not make it pending (e.g. the engines disagreed and the rally rules settled it). */
+  notes: string[];
   /** The other actions, best first (for one-click correction). */
   alternatives: { visionClass: VisionClass; score: number }[];
   flags: string[];
@@ -196,6 +216,17 @@ function decodeRally(cands: VisionCandidate[], evs: { presence: number; s: Recor
   return { labels, broken };
 }
 
+/** Would action class `k` at position i also fit between the real actions decoded before and after it? */
+function fitsSequence(k: VisionClass, i: number, labels: (VisionSkill | typeof NONE)[], cands: VisionCandidate[]): boolean {
+  const skills: VisionSkill[] = k === 'defense' ? ['reception', 'dig'] : [(Object.keys(SKILL_OF) as VisionSkill[]).find((s) => SKILL_OF[s] === k)!];
+  let p = i - 1; while (p >= 0 && labels[p] === NONE) p--;
+  let n = i + 1; while (n < labels.length && labels[n] === NONE) n++;
+  const c = cands[i]!;
+  // Nothing before it: any action fits (the video may start mid-rally).
+  return skills.some((sk) => (p < 0 || allowedAfter(labels[p] as VisionSkill, cands[p]!.side, sk, c.side))
+    && (n >= labels.length || allowedAfter(sk, c.side, labels[n] as VisionSkill, cands[n]!.side)));
+}
+
 export function levelOf(conf: number): ConfidenceLevel {
   return conf >= 0.75 ? 'alta' : conf >= 0.5 ? 'media' : 'baja';
 }
@@ -207,7 +238,9 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
   const discarded: DecodedChain['discarded'] = [];
   const groups = chain.rallies?.length ? chain.rallies : [{ startMs: 0, endMs: 0, ids: chain.candidates.map((c) => c.id) }];
   groups.forEach((g, ri) => {
-    const all = g.ids.map((id) => byId.get(id)).filter((c): c is VisionCandidate => !!c && c.kind !== 'sin-jugador').sort((a, b) => a.ms - b.ms);
+    const inRally = g.ids.map((id) => byId.get(id)).filter((c): c is VisionCandidate => !!c);
+    const all = inRally.filter((c) => c.kind !== 'sin-jugador' && c.kind !== 'sin-contacto').sort((a, b) => a.ms - b.ms);
+    const noContact = inRally.filter((c) => c.kind === 'sin-contacto').sort((a, b) => a.ms - b.ms);
     // Attack and block are seen at the same instant: the attack comes first.
     for (let i = 0; i + 1 < all.length; i++) {
       const a = all[i]!, b = all[i + 1]!;
@@ -242,6 +275,7 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
       const conf = Math.round(Math.min(s[vc], e.presence) * 1000) / 1000;
       const margin = s[vc] - Math.max(0, ...VISION_CLASSES.filter((k) => k !== vc).map((k) => s[k]));
       const reasons: string[] = [];
+      const notes: string[] = [];
       let status: DecodedStatus = 'auto';
       if (rv && rv !== 'discard') {
         status = rv === 'confirm' || rv === top ? 'confirmada' : 'corregida';
@@ -252,11 +286,45 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
         if (margin < opts.minMargin) reasons.push('Dos acciones con puntuación parecida');
         if (raw && top && top !== vc && l !== NONE) reasons.push(`El motor decía ${VISION_LABEL[top].toLowerCase()}; la secuencia dice ${VISION_SKILL_LABEL[skill].toLowerCase()}`);
         if (c.flags.includes('dos jugadores cerca')) reasons.push('Dos jugadores cerca del balón');
+        // Engines that disagree: the rally rules decide; if they also allow another engine's action, it stays open.
+        const ops = c.opinions ?? [];
+        if (l !== NONE && new Set(ops.map((o) => o.class)).size > 1) {
+          const others = [...new Set(ops.map((o) => o.class))].filter((k) => k !== vc);
+          const fits = others.filter((k) => fitsSequence(k, i, labels, mine));
+          const who = ops.map((o) => `${o.label}: ${VISION_LABEL[o.class].toLowerCase()}`).join(', ');
+          if (fits.length) reasons.push(`Motores en desacuerdo (${who}) y la secuencia también permite ${fits.map((k) => VISION_LABEL[k].toLowerCase()).join(' o ')}`);
+          else notes.push(`Motores en desacuerdo (${who}): decidió la secuencia del rally`);
+        }
+        // A dig only an engine without a dig class saw (volleyball_analytics' «receive» is a reception).
+        if (skill === 'dig' && Array.isArray(c.digBy) && c.digBy.length === 0) {
+          reasons.push(chain.engine.digCovered === false
+            ? 'Defensa sin cubrir: ningún motor elegido detecta defensas (VolleyballAnalytics no tiene esa clase)'
+            : 'Defensa vista solo por un motor que no detecta defensas: confírmala');
+        }
         if (reasons.length) status = 'pendiente';
       }
       actions.push({ id: c.id, ms: c.ms, rally: ri, track: c.track, side: c.side, visionClass: vc, skill, conf: status === 'confirmada' || status === 'corregida' ? 1 : conf,
-        level: status === 'confirmada' || status === 'corregida' ? 'alta' : levelOf(conf), status, reasons, alternatives, flags: c.flags, candidate: c });
+        level: status === 'confirmada' || status === 'corregida' ? 'alta' : levelOf(conf), status, reasons, notes, alternatives, flags: c.flags, candidate: c });
     });
+    // Strong detector actions with no ball contact: always shown as pending (or as you reviewed them), never
+    // part of the sequence and never automatic.
+    for (const c of noContact) {
+      const rv = reviews[c.id]?.decision;
+      if (rv === 'discard') { discarded.push({ candidate: c, byYou: true, reasons: ['Descartada por ti'] }); continue; }
+      const e = evidence(c, rv);
+      const raw = c.scores ?? null;
+      const top = raw ? topClass(Object.fromEntries(VISION_CLASSES.map((k) => [k, raw[k] ?? 0])) as Record<VisionClass, number>) : 'spike';
+      const vc: VisionClass = rv && rv !== 'confirm' ? rv : top;
+      const skill: VisionSkill = vc === 'defense' ? 'dig' : (Object.keys(SKILL_OF) as VisionSkill[]).find((k) => SKILL_OF[k] === vc)!;
+      const reviewed = !!rv;
+      const conf = reviewed ? 1 : Math.round(Math.min(e.s[vc], e.presence) * 1000) / 1000;
+      const alternatives = VISION_CLASSES.filter((k) => k !== vc).map((k) => ({ visionClass: k, score: Math.round((raw?.[k] ?? 0) * 1000) / 1000 }))
+        .sort((a, b) => b.score - a.score);
+      actions.push({ id: c.id, ms: c.ms, rally: ri, track: c.track, side: c.side, visionClass: vc, skill, conf,
+        level: reviewed ? 'alta' : levelOf(conf), status: reviewed ? (rv === 'confirm' || rv === top ? 'confirmada' : 'corregida') : 'pendiente',
+        reasons: reviewed ? [] : ['Posible acción sin contacto con el balón'], notes: [], alternatives, flags: c.flags, candidate: c });
+    }
+    actions.sort((a, b) => a.ms - b.ms);
     rallies.push({ index: ri, startMs: g.startMs, endMs: g.endMs, actions });
   });
   const actions = rallies.flatMap((r) => r.actions);

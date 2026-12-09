@@ -3,7 +3,12 @@
 Two ways to run it:
 - over the whole video, sampled (default 10 times a second): the «Detector» engine, which needs no ball;
 - only in short windows around ball-contact candidates: the «Combinado» engine (much cheaper, and the way the live
-  mode will run it).
+  mode will run it), with one or several detectors giving their opinion on each contact; a light sweep of the rest
+  of the video (a few frames a second) only looks for strong actions without a contact, which go to the pending
+  queue and never count by themselves.
+
+Several detectors share one decoding pass (`run_frames_multi`). A detector class named «ball» (volleyball_analytics)
+is never an action: its boxes are returned apart, as an additional ball source.
 
 VolleyVision declares an event when 3 of the last 5 boxes of the whole picture agree, whoever they belong to. Here
 each action box is tied to the player track it overlaps (IoU ≥ 0.3) and the votes are counted per track: an event
@@ -28,20 +33,33 @@ def iou(a, b) -> float:
     return inter / union if union > 0 else 0.0
 
 
-def _predict(loaded, imgs: list[np.ndarray], conf: float) -> list[list[tuple[int, float, list[float]]]]:
+AUX_BALL = "ball"
+
+
+def _predict(loaded, imgs: list[np.ndarray], conf: float, aux: list | None = None) -> list[list[tuple[int, float, list[float]]]]:
+    """Action boxes per image (our class index, confidence, normalised box). With `aux`, the boxes of a «ball» class
+    are appended to it per image as (confidence, [cx, cy])."""
     with loaded.lock:
         res = loaded.model.predict(imgs, imgsz=loaded.imgsz, conf=conf, half=loaded.half, device=loaded.device, verbose=False)
+    names = getattr(loaded.model, "names", None) or {}
+    ball_ids = {int(k) for k, v in names.items() if str(v) == AUX_BALL and int(k) not in loaded.class_map}
     out = []
     for r, img in zip(res, imgs):
         h, w = img.shape[:2]
-        dets = []
+        dets, balls = [], []
         if r.boxes is not None and len(r.boxes):
             for b, c, k in zip(r.boxes.xyxy.cpu().numpy(), r.boxes.conf.cpu().numpy(), r.boxes.cls.cpu().numpy().astype(int)):
+                box = [float(b[0]) / w, float(b[1]) / h, float(b[2]) / w, float(b[3]) / h]
+                if int(k) in ball_ids:
+                    balls.append((round(float(c), 4), [round((box[0] + box[2]) / 2, 4), round((box[1] + box[3]) / 2, 4)]))
+                    continue
                 ours = loaded.class_map.get(int(k))
                 if ours is None:
                     continue
-                dets.append((ours, float(c), [float(b[0]) / w, float(b[1]) / h, float(b[2]) / w, float(b[3]) / h]))
+                dets.append((ours, float(c), box))
         out.append(dets)
+        if aux is not None:
+            aux.append(balls)
     return out
 
 
@@ -91,28 +109,43 @@ def iter_frames(video_path: str, wanted: list[int], cancelled=lambda: False):
         cap.release()
 
 
-def run_frames(loaded, video_path: str, wanted: list[int], players_of, conf: float = 0.25, batch: int = 8,
-               progress=lambda *_: None, cancelled=lambda: False) -> dict[int, list[dict]]:
-    """Runs the detector on the given frame indices. Returns {frame: [tied detections]}."""
-    out: dict[int, list[dict]] = {}
+def run_frames_multi(loadeds: dict, video_path: str, wanted: list[int], players_of, conf: float = 0.25, batch: int = 8,
+                     progress=lambda *_: None, cancelled=lambda: False, aux: dict | None = None,
+                     label: str | None = None) -> dict[str, dict[int, list[dict]]]:
+    """Runs every detector of `loadeds` ({key: loaded}) on the given frame indices, decoding each frame once.
+    Returns {key: {frame: [tied detections]}}; with `aux` ({}), fills aux[key][frame] = [(conf, [cx, cy])] with the
+    boxes of a «ball» class."""
+    out: dict[str, dict[int, list[dict]]] = {k: {} for k in loadeds}
     total = len(set(wanted))
     pending: list[tuple[int, np.ndarray]] = []
 
     def flush():
         if not pending:
             return
-        res = _predict(loaded, [im for _, im in pending], conf)
-        for (fi, _), dets in zip(pending, res):
-            out[fi] = tie(dets, players_of(fi))
+        imgs = [im for _, im in pending]
+        for key, loaded in loadeds.items():
+            balls: list | None = [] if aux is not None else None
+            res = _predict(loaded, imgs, conf, balls)
+            for i, ((fi, _), dets) in enumerate(zip(pending, res)):
+                out[key][fi] = tie(dets, players_of(fi))
+                if balls and balls[i]:
+                    aux.setdefault(key, {})[fi] = balls[i]
         pending.clear()
 
+    names = label or ("Detectores de acciones" if len(loadeds) > 1 else "Detector de acciones")
     for k, (fi, img) in enumerate(iter_frames(video_path, wanted, cancelled)):
         pending.append((fi, img))
         if len(pending) >= batch:
             flush()
-            progress(k / max(1, total), f"Detector de acciones · {k} de {total} fotogramas")
+            progress(k / max(1, total), f"{names} · {k} de {total} fotogramas")
     flush()
     return out
+
+
+def run_frames(loaded, video_path: str, wanted: list[int], players_of, conf: float = 0.25, batch: int = 8,
+               progress=lambda *_: None, cancelled=lambda: False) -> dict[int, list[dict]]:
+    """Runs one detector on the given frame indices. Returns {frame: [tied detections]}."""
+    return run_frames_multi({"_": loaded}, video_path, wanted, players_of, conf, batch, progress, cancelled)["_"]
 
 
 def vote_tracks(by_frame: dict[int, list[dict]], frame_ms: dict[int, int], sample_fps: float,

@@ -22,7 +22,7 @@ from .store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
 LANES = {"train": "gpu", "evaluate": "gpu", "prelabel": "gpu", "analyze": "gpu", "bench": "gpu",
          "actions": "gpu", "poses": "gpu", "actions-eval": "gpu",
-         "extract": "io", "import": "io", "download": "io", "engine-download": "io", "remap": "io"}
+         "extract": "io", "import": "io", "download": "io", "engine-download": "io", "remap": "io", "component": "io"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FINISHED = ("done", "error", "canceled", "interrupted")
 

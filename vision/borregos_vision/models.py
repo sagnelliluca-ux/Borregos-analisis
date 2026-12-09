@@ -175,7 +175,9 @@ def next_version_id(p: Paths, family: str = "deteccion") -> str:
     return f"v{(max(nums) + 1) if nums else 1:03d}"
 
 
-def register_version(p: Paths, weights: Path, metadata: dict, family: str = "deteccion") -> dict:
+def register_version(p: Paths, weights: Path, metadata: dict, family: str = "deteccion", activate_first: bool = True) -> dict:
+    """Copies the weights into a new version. The first version of a family becomes active by itself (unless
+    `activate_first` is False: an imported engine never changes what is active); later ones only when chosen."""
     fam = family_of(family)
     with LOCK:
         vid = next_version_id(p, family)
@@ -184,7 +186,7 @@ def register_version(p: Paths, weights: Path, metadata: dict, family: str = "det
         shutil.copy2(weights, d / "model.pt")
         meta = {"id": vid, "family": family, "createdAt": now_iso(), "classes": list(fam["classes"]), **metadata}
         write_json(d / "metadata.json", meta)
-        if not active_id(p, family):  # the first version becomes active by itself; later ones only when chosen
+        if activate_first and not active_id(p, family):
             activate(p, vid, family)
     return get_version(p, vid, family)
 

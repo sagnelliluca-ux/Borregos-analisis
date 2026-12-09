@@ -95,3 +95,24 @@ def free_memory() -> None:
             torch.cuda.empty_cache()
     except Exception:  # noqa: BLE001
         pass
+
+
+def free_mb() -> int | None:
+    """Free memory on the GPU right now (MB), or None without CUDA. Other programs count: the GPU is shared."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        free, _ = torch.cuda.mem_get_info()
+        return int(free / 2**20)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def ensure_free(need_mb: int, what: str) -> None:
+    """Shared-GPU policy: before loading a model, check there is room for it (plus a margin for its work)."""
+    free = free_mb()
+    if free is not None and free < need_mb:
+        raise VisionError("gpu_busy", f"No hay memoria libre suficiente en la GPU para {what}.",
+                          f"Libres {free} MB, hacen falta unos {need_mb} MB. Cierra programas que usen la GPU o espera a que termine "
+                          "el entrenamiento o el análisis en curso.")

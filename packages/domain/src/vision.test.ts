@@ -94,4 +94,62 @@ describe('vision decoder: the rally rules of flow.ts decide the sequence', () =>
     expect(d.actions.map((a) => a.skill)).toEqual(['serve', 'reception', 'set', 'attack', 'block']);
     expect(d.pending).toHaveLength(0);
   });
+
+  it('engines that disagree: the rally rules settle it when only one answer fits, otherwise it stays pending', () => {
+    const op = (label: string, k: VisionClass, score = 0.7) => ({ engine: label, label, class: k, score });
+    // After the other side's serve only a reception fits: «VA says set» is overruled by the sequence (a note, not pending).
+    const settled = decodeChain(chain([cand('near', hi('serve')), cand('far', hi('defense', 0.8), { opinions: [op('VolleyVision', 'defense'), op('VolleyballAnalytics', 'set')] }),
+      cand('far', hi('set'))]));
+    const r = settled.actions[1]!;
+    expect(r.skill).toBe('reception');
+    expect(r.status).toBe('auto');
+    expect(r.notes[0]).toMatch(/Motores en desacuerdo .*decidió la secuencia/);
+    // After its own set, «VA says block» does not fit (a side cannot block its own set): settled, automatic.
+    const open = decodeChain(chain([cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set')),
+      cand('far', hi('spike', 0.8), { opinions: [op('VolleyVision', 'spike'), op('VolleyballAnalytics', 'block')] })]));
+    const a = open.actions[3]!;
+    expect(a.skill).toBe('attack');
+    expect(a.status).toBe('auto');
+    // After an attack, a block and a dig both fit: the disagreement stays open → pending.
+    const ambiguous = decodeChain(chain([cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set')), cand('far', hi('spike')),
+      cand(null, hi('block', 0.8), { opinions: [op('VolleyVision', 'block'), op('VolleyballAnalytics', 'defense')] })]));
+    const b = ambiguous.actions[4]!;
+    expect(b.status).toBe('pendiente');
+    expect(b.reasons.some((x) => /Motores en desacuerdo .*también permite defensa/.test(x))).toBe(true);
+  });
+
+  it('a dig only VolleyballAnalytics «saw» (it has no dig class) is pending and says why', () => {
+    const base = [cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set')), cand('far', hi('spike'))];
+    const dig = cand('near', hi('defense'), { digBy: [] });
+    const c = chain([...base, dig]);
+    c.engine = { ...c.engine, digCovered: false };
+    const d = decodeChain(c);
+    expect(d.actions[4]!.skill).toBe('dig');
+    expect(d.actions[4]!.status).toBe('pendiente');
+    expect(d.actions[4]!.reasons).toContain('Defensa sin cubrir: ningún motor elegido detecta defensas (VolleyballAnalytics no tiene esa clase)');
+    // The reception (first contact after the serve) is fine with the same engine.
+    expect(d.actions[1]!.skill).toBe('reception');
+    // A dig another engine confirms is not affected.
+    const ok = decodeChain(chain([...base.map((x) => ({ ...x })), { ...dig, digBy: ['VolleyVision original'] }]));
+    expect(ok.actions[4]!.status).toBe('auto');
+  });
+
+  it('a strong action without a ball contact is always pending, outside the sequence, and can be reviewed', () => {
+    const serve = cand('near', hi('serve'));
+    const rec = cand('far', hi('defense'));
+    const ghost = cand('far', hi('spike', 0.95), { kind: 'sin-contacto', contactConf: null, ms: rec.ms + 300, flags: ['sin contacto', 'balón visto por VolleyballAnalytics'] });
+    const set = cand('far', hi('set'));
+    const c = chain([serve, rec, ghost, set]);
+    const d = decodeChain(c);
+    expect(d.actions.map((a) => a.skill)).toEqual(['serve', 'reception', 'attack', 'set']);
+    const g = d.actions.find((a) => a.id === ghost.id)!;
+    expect(g.status).toBe('pendiente');
+    expect(g.reasons).toEqual(['Posible acción sin contacto con el balón']);
+    expect(g.flags).toContain('balón visto por VolleyballAnalytics');
+    // The real sequence is untouched by it: the set after the reception is automatic.
+    expect(d.actions.find((a) => a.id === set.id)!.status).toBe('auto');
+    expect(decodeChain({ ...c, reviews: { [ghost.id]: { decision: 'discard', at: '' } } }).discarded.map((x) => x.candidate.id)).toContain(ghost.id);
+    expect(decodeChain({ ...c, reviews: { [ghost.id]: { decision: 'set', at: '' } } }).actions.find((a) => a.id === ghost.id)!.status).toBe('corregida');
+  });
 });
+
