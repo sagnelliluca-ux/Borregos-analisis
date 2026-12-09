@@ -188,12 +188,14 @@ Lo que sí: el clip Italia–Japón de la fase anterior (transmisión de TV, 24 
 
 | Suite | Resultado |
 |---|---|
-| Python | 49 rápidas, más las lentas |
+| Python | 49 rápidas y 5 lentas |
 | Dominio | 94 |
 | API | 35 |
 | Rust | 4 |
 | Navegador nuevo, `e2e/vision-va.mjs` | pasa en Node y en el servidor del .exe |
-| Navegador anterior, `e2e/vision-actions.mjs` | actualizado (el combinado usa casillas) |
+| Regresiones en navegador: acciones (`vision-actions`, actualizada: el combinado usa casillas), entrenamiento, Videoteca, video, fase 1 y flujo | pasan, cada una con datos limpios |
+
+Una de las pruebas lentas (el entrenamiento de Acciones) falló una vez mientras corría a la vez con las pruebas en navegador, con la CPU saturada. Repetida sola y en grupo, pasa. No guardé la causa de ese fallo.
 
 **Python:**
 - `test_volleyball_analytics.py`: descarga por rangos, aviso de Drive, cuota, servidor sin rangos, ZIP manual, clases equivocadas, versión no activa, mapa de clases, validación en sus clases y combinado con dos detectores.
