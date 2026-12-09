@@ -141,6 +141,37 @@ automáticas y correctas a ojo) y **4 pendientes** (saque lejano y saque sin lad
 cercana, bloqueo lejano); 8 toques fuera de juego no cuentan. 2 rallies, duración media 7 s, el más largo 8 s; en uno
 se sabe que sacó el lado lejano. Con revisar las 4 pendientes (unos segundos cada una) las cifras quedan completas.
 
+## Aceptar en el partido (fase C)
+
+Bajo la estadística provisional, en el reproductor de la Videoteca (`packages/domain/src/visionAccept.ts`,
+`components/vision/AcceptPanel.tsx`). **Nada entra al partido sin que lo aceptes.**
+
+- **Rally por rally, en el orden del video.** El registro del partido solo admite añadir al final y se recalcula en
+  orden, así que se acepta el siguiente rally (o se salta). En cada rally:
+  - las acciones que cuentan vienen marcadas; las **pendientes no se pueden marcar** hasta que las revises; una acción
+    sin lado se puede marcar indicando su lado;
+  - el **equipo** sale del lado de la cámara: eliges qué equipo es el lado cercano en el set (al empezar el set
+    siguiente, la app propone el cambio de lado);
+  - el **jugador** queda «sin identificar»;
+  - la **calificación** es «Sin calificar» salvo que elijas una del diccionario del partido. Solo la última acción del
+    rally puede llevar una que lo termine (punto o error);
+  - **quién ganó el punto** se deduce de la regla (quien gana el rally saca el siguiente) y lo confirmas; si no se
+    puede deducir (último rally, saque sin lado o pendiente) lo eliges tú o saltas el rally;
+  - si no hay set en juego, la aceptación empieza el set, con el equipo que saca primero (deducido del saque).
+- **Cada operación lleva `extras.auto`**: origen «vision», motor, confianza, video, momento, si la revisaste y su lote.
+  Con eso Análisis de video la pone en su momento exacto del video, y el servidor (Node y Rust) la valida estricta.
+- **«Sin calificar»** es una calificación válida en cualquier diccionario: sigue el rally, no tiene etiquetas de
+  estadística y **no cuenta como intento ni entra en porcentajes** (se cuenta aparte; el informe del partido y el
+  centro del partido lo dicen). El marcador sí se mueve, con el punto que confirmaste.
+- **Lote**: apagado de inicio. Encendido, con un umbral de confianza (80 % por defecto), acepta de una vez rallies
+  seguidos en los que todas las acciones cuentan, tienen lado y llegan al umbral, y se sabe quién ganó; para en el
+  primero que no (y dice por qué) y al terminar un set.
+- **Respaldo y deshacer**: antes de cada aceptación (un rally o un lote) se guarda el registro completo del partido tal
+  como estaba (`<video>.vision/respaldos-aceptacion/<lote>.json`, descargable desde el historial). «Deshacer» anula
+  todas las operaciones de la última aceptación que sigue en el partido (operaciones `void`) y el partido vuelve a como
+  estaba; los lotes se deshacen del último al primero. El historial queda en `<video>.vision/aceptacion.json`.
+- Si el partido ya tiene acciones registradas a mano, lo dice y pide confirmación: lo aceptado se añade después.
+
 ## Validación en tus videos
 
 En el reproductor → Acciones activa «Reservado para validación» y etiqueta acciones (pausa en el toque y toca al
@@ -183,11 +214,12 @@ Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de b
 
 | Prueba | Resultado |
 |---|---|
-| Servicio Python (`pytest`): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 36 ✔ |
-| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV) | 100 ✔ |
+| Servicio Python (`pytest`), con el registro de aceptación (respaldo obligatorio, un lote a la vez, deshacer solo el último, saltos): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 37 ✔ |
+| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV); aceptación (ganador deducido, operaciones de un rally, calificación que termina el rally, pendientes y lados, lote con umbral y fin de set, rally siguiente, posición exacta en el video, «sin calificar» fuera de intentos) | 108 ✔ |
+| Contrato de la API contra **Node y Rust**, con `extras.auto` (válido, clave extra, confianza, revisión, origen, lote, ms) | 85 ✔ en ambos |
 | API Node (`vitest`), incluido el reenvío al servicio Python real (estado del stack, importación multipart, propiedad por organización, errores con su forma) | 35 ✔ |
 | Servidor Rust (`cargo test`): código embebido completo y sin los archivos eliminados | ✔ |
-| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
+| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), aceptación en el partido (lados indicados a mano, inicio de set, punto, `extras.auto`, informe con «sin calificar», deshacer con anulaciones, lote apagado de inicio y su motivo de parada, saltar y recuperar), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
 
 La e2e encontró un error anterior a esta fase: con el zoom de la interfaz (tipografía ampliada), tocar a un jugador
 o arrastrar una esquina de la calibración caía hasta un 10 % desplazado hacia abajo y a la derecha. Corregido

@@ -166,8 +166,17 @@ export function findSkill(d: CodingDictionary, skill: string): SkillDef | undefi
   return d.skills.find((s) => s.key === skill);
 }
 
+/**
+ * «Sin calificar»: an action whose quality nobody judged (accepted from the video detection without a rating). Valid
+ * for every skill of any dictionary, it continues the rally, has no statistic tags, and the stats engine keeps it out
+ * of attempts and percentages (it is counted apart). It is not offered on the live controller.
+ */
+export const UNRATED = 'sin-calificar';
+export const UNRATED_DEF: EvaluationDef = { code: UNRATED, label: 'Sin calificar', short: 'S/C', outcome: 'continue', tone: 'neutral' };
+
 export function findEvaluation(d: CodingDictionary, skill: string, evaluation: string): EvaluationDef | undefined {
-  return findSkill(d, skill)?.evaluations.find((e) => e.code === evaluation);
+  const s = findSkill(d, skill);
+  return s?.evaluations.find((e) => e.code === evaluation) ?? (s && evaluation === UNRATED ? UNRATED_DEF : undefined);
 }
 
 export function isMirror(d: CodingDictionary, x: { skill: string; evaluation: string }, y: { skill: string; evaluation: string }): boolean {

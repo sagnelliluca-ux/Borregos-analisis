@@ -208,15 +208,15 @@ describe('stats', () => {
   });
   it('computes attack efficiency with the published formula', () => {
     const a = line('hOP').attack;
-    expect(a).toEqual({ att: 2, kill: 1, err: 0, blocked: 1 });
+    expect(a).toEqual({ att: 2, kill: 1, err: 0, blocked: 1, unrated: 0 });
     expect(formulas.attackEfficiency(a)).toBe(0);
     expect(formulas.killPct(a)).toBe(0.5);
     expect(formulas.attackEfficiency(line('hO2').attack)).toBe(-1);
   });
   it('counts reception, serve, block and points', () => {
-    expect(line('hO1').reception).toEqual({ att: 2, perfect: 1, positive: 1, err: 1 });
+    expect(line('hO1').reception).toEqual({ att: 2, perfect: 1, positive: 1, err: 1, unrated: 0 });
     expect(formulas.receptionPerfectPct(line('hO1').reception)).toBe(0.5);
-    expect(line('a1').serve).toEqual({ att: 3, ace: 1, err: 0 });
+    expect(line('a1').serve).toEqual({ att: 3, ace: 1, err: 0, unrated: 0 });
     expect(line('a3').block.point).toBe(1);
     expect(line('a3').points).toBe(1);
     expect(line('hS').serve.err).toBe(1);
@@ -230,7 +230,7 @@ describe('stats', () => {
     expect(st.teams.A.pointsFromOpponentErrors).toBe(2); // serve error + attack error
   });
   it('returns null (not 0) for ratios without attempts', () => {
-    expect(formulas.attackEfficiency({ att: 0, kill: 0, err: 0, blocked: 0 })).toBeNull();
+    expect(formulas.attackEfficiency({ att: 0, kill: 0, err: 0, blocked: 0, unrated: 0 })).toBeNull();
   });
   it('filters by set', () => {
     expect(computeStats(s, D, { setNumber: 2 }).players).toHaveLength(0);

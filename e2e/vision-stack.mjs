@@ -199,6 +199,68 @@ try {
   if (!csv[0].startsWith('tiempo;ms;rally;accion;lado;estado;cuenta') || csv.length - 1 !== s1.counted + s1.pending) fail(`csv: ${csv.length - 1} rows, header ${csv[0]}`);
   step(`«Descargar CSV»: ${csv.length - 1} rows, one per action, with its clip and whether it counts`);
 
+  // ── Phase C: accept into the match, rally by rally; undo; batches off by default ──
+  const matchId = (await api('GET', '/api/videos')).videos.find((v) => v.id === vid).matchId;
+  const acc = page.getByTestId('vp-accept');
+  await acc.getByTestId('near-H').click();  // Borregos on the camera's near side
+  await acc.getByTestId('accept-rally').waitFor();
+  const rowsL = acc.getByTestId('accept-action');
+  const nRows = await rowsL.count();
+  // This video was analysed before its calibration: its actions have no side, so each one is placed by hand
+  // (pending ones cannot be ticked at all).
+  let checked = 0;
+  for (let i = 0; i < nRows; i++) {
+    const row = rowsL.nth(i);
+    const cb = row.locator('input[type=checkbox]');
+    if (await cb.isDisabled()) continue;
+    const sel = row.getByLabel('Lado de la acción');
+    if (await sel.count()) await sel.selectOption('near');
+    if (!(await cb.isChecked())) await cb.check();
+    checked++;
+  }
+  if (checked !== s1.counted) fail(`actions that can be accepted: ${checked}, counted: ${s1.counted}`);
+  await acc.getByTestId('accept-first-serve').locator('input[type=radio]').first().check();
+  await acc.getByTestId('winner-near').check();  // the last rally of the video: you say who won
+  await acc.getByTestId('accept-rally-btn').click();
+  await acc.getByTestId('accept-msg').getByText(/Rally 1: aceptado en el partido/).waitFor({ timeout: 30_000 });
+  await acc.getByTestId('accept-score').getByText(/Set 1 · BOR 1 – 0 HAL/).waitFor();
+  const mops = (await api('GET', `/api/live/${matchId}/ops?after=0`)).ops;
+  const acts = mops.filter((o) => o.payload.type === 'action');
+  if (mops[0].payload.type !== 'set.start' || mops.at(-1).payload.type !== 'point' || mops.at(-1).payload.side !== 'H') fail(`ops: ${JSON.stringify(mops.map((o) => o.payload.type))}`);
+  if (acts.length !== checked || acts.some((o) => o.payload.playerId !== null || o.payload.evaluation !== 'sin-calificar' || o.payload.extras.auto?.videoId !== vid || o.payload.extras.auto?.source !== 'vision')) fail(`actions: ${JSON.stringify(acts.map((o) => o.payload))}`);
+  step(`«Aceptar el rally»: set started, ${acts.length} of ${nRows} actions written (player «sin identificar», «sin calificar», extras.auto with video and moment) + the point for Borregos; pending ones left out`);
+  await shot('s06-accept');
+  // The match report shows them apart, never inside attempts or percentages.
+  const rep = await ctx.newPage();
+  await rep.goto(`${BASE}/matches/${matchId}/report`);
+  await rep.getByTestId('report-unrated').getByText(new RegExp(`BOR ${acts.length}`)).waitFor({ timeout: 30_000 });
+  await rep.close();
+  step('match report: «Acciones aceptadas desde el video sin calificar: BOR …», outside attempts and percentages');
+  // Undo: the whole batch is voided; the backup of the log before it is kept.
+  const hist = acc.getByTestId('accept-history');
+  if (!(await hist.getByText(/Respaldo previo \(0 operaciones\)/).count())) fail('backup link missing');
+  await acc.getByTestId('accept-undo').click();
+  await acc.getByTestId('accept-msg').getByText(/deshecho: el partido volvió a como estaba antes/).waitFor({ timeout: 30_000 });
+  await acc.getByTestId('accept-score').getByText('Sin sets').waitFor();
+  const afterUndo = (await api('GET', `/api/live/${matchId}/ops?after=0`)).ops;
+  if (afterUndo.filter((o) => o.payload.type === 'void').length !== mops.length) fail(`voids: ${afterUndo.length - mops.length}`);
+  await hist.getByText('Deshecho').waitFor();
+  step(`«Deshacer»: ${mops.length} void operations, the match is back to no sets; the batch stays in the history as «Deshecho»`);
+  // Batches: off by default; turned on, they stop where a rally does not qualify (here: the last rally's winner is unknown).
+  if (await acc.getByTestId('lot-enabled').isChecked()) fail('batches should be off by default');
+  await acc.getByTestId('accept-lot').locator('summary').click();
+  await acc.getByTestId('lot-enabled').check();
+  await acc.getByTestId('lot-plan').getByText(/Para en: Rally 1: /).waitFor({ timeout: 15_000 });
+  if (!(await acc.getByTestId('lot-accept').isDisabled())) fail('a batch with nothing that qualifies must not be accepted');
+  step(`batches: off by default; turned on (80 %) they say where they stop: «${(await acc.getByTestId('lot-plan').innerText()).trim()}»`);
+  await acc.getByTestId('lot-enabled').uncheck();
+  // Skip and take it back.
+  await acc.getByTestId('accept-skip').click();
+  await acc.getByTestId('accept-done').waitFor();
+  await acc.getByTestId('accept-unskip').click();
+  await acc.getByTestId('accept-rally').waitFor();
+  step('«Saltar este rally» and «Recuperar el rally saltado»');
+
   // ── A validation label: reserve the video, tap a detected player ──
   await side.getByTestId('examples-box').getByText(/Reserva uno o dos videos/).waitFor();
   await side.getByRole('switch', { name: 'Reservado para validación' }).click();

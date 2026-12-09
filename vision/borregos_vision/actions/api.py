@@ -12,6 +12,7 @@ from ..errors import VisionError
 from ..jobs import Jobs
 from ..pipeline import results
 from ..store import Paths
+from . import acceptance
 from . import chain as chain_mod
 from . import engines, examples, job
 
@@ -116,6 +117,32 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     def delete_actions(vid: str):
         chain_mod.path(vdir_of(vid)).unlink(missing_ok=True)
         return {"ok": True}
+
+    # ───────────── Phase C: acceptance into the match (the record and backups; the ops go through the match log) ─────────────
+    @r.get("/library/{vid}/acceptance")
+    def get_acceptance(vid: str):
+        return {"acceptance": acceptance.read(vdir_of(vid))}
+
+    @r.put("/library/{vid}/acceptance/setup")
+    def put_acceptance_setup(vid: str, body: dict = Body(...)):
+        return {"acceptance": acceptance.setup(vdir_of(vid), body)}
+
+    @r.post("/library/{vid}/acceptance/batches")
+    def post_batch(vid: str, body: dict = Body(...)):
+        return {"acceptance": acceptance.start_batch(vdir_of(vid), body)}
+
+    @r.patch("/library/{vid}/acceptance/batches/{bid}")
+    def patch_batch(vid: str, bid: str, body: dict = Body(...)):
+        return {"acceptance": acceptance.finish_batch(vdir_of(vid), bid, body)}
+
+    @r.get("/library/{vid}/acceptance/batches/{bid}/backup")
+    def get_backup(vid: str, bid: str):
+        return FileResponse(acceptance.backup_path(vdir_of(vid), bid), media_type="application/json",
+                            filename=f"respaldo-antes-del-lote-{bid[:8]}.json")
+
+    @r.put("/library/{vid}/acceptance/skips")
+    def put_skip(vid: str, body: dict = Body(...)):
+        return {"acceptance": acceptance.skip(vdir_of(vid), body, bool(body.get("skipped", True)))}
 
     return r
 

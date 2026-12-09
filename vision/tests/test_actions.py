@@ -233,3 +233,38 @@ def test_actions_job_with_the_game_state_as_the_gate(lib, monkeypatch):
     ch = run("combined")
     assert ch["outOfPlay"] == [[x for x in ch["candidates"] if x["kind"] == "contacto"][0]["id"]]
     assert c.delete("/library/vid-1/actions").status_code == 200 and c.get("/library/vid-1/actions").json()["chain"] is None
+
+
+def test_acceptance_record_batches_backups_and_undo_order(lib):
+    """Phase C: the record of what was accepted into the match — the backup of the match log before each batch,
+    the operation ids written, rallies skipped, and «Deshacer lote» only for the latest batch still in the match."""
+    c, videos = lib
+    assert c.get("/library/vid-1/acceptance").json()["acceptance"] is None
+    rec = c.put("/library/vid-1/acceptance/setup", json={"matchId": "m-1", "nearTeam": "H"}).json()["acceptance"]
+    assert rec["lot"] == {"enabled": False, "threshold": 0.8} and rec["nearTeam"] == "H"  # batches are off by default
+    assert c.put("/library/vid-1/acceptance/setup", json={"nearTeam": "X"}).status_code == 400
+    assert c.put("/library/vid-1/acceptance/setup", json={"lot": {"enabled": True, "threshold": 0.1}}).status_code == 400
+    assert c.put("/library/vid-1/acceptance/setup", json={"lot": {"enabled": True, "threshold": 0.85}}).json()["acceptance"]["lot"] == {"enabled": True, "threshold": 0.85}
+    ops_before = [{"id": "o1", "payload": {"type": "set.start"}}, {"id": "o2", "payload": {"type": "point", "side": "H"}}]
+    b1 = {"id": "b-1", "kind": "rally", "matchId": "m-1", "rallies": [{"startMs": 500, "endMs": 6000}], "before": {"score": {"H": 1, "A": 0}}, "backup": {"ops": ops_before}}
+    rec = c.post("/library/vid-1/acceptance/batches", json=b1).json()["acceptance"]
+    assert rec["batches"][0]["state"] == "escribiendo" and rec["batches"][0]["backupOps"] == 2
+    assert c.post("/library/vid-1/acceptance/batches", json={**b1, "id": "b-2"}).json()["error"]["code"] == "busy"  # one at a time
+    assert c.post("/library/vid-1/acceptance/batches", json={**b1, "id": "b-3", "matchId": "m-2"}).status_code == 400  # another match
+    assert c.post("/library/vid-1/acceptance/batches", json={**b1, "id": "b-4", "backup": {}}).status_code == 400  # no backup, no batch
+    rec = c.patch("/library/vid-1/acceptance/batches/b-1", json={"state": "hecho", "opIds": ["op-a", "op-b"], "after": {"score": {"H": 1, "A": 1}}}).json()["acceptance"]
+    assert rec["batches"][0]["opIds"] == ["op-a", "op-b"] and rec["batches"][0]["state"] == "hecho"
+    backup = c.get("/library/vid-1/acceptance/batches/b-1/backup")
+    assert backup.status_code == 200 and backup.json()["ops"] == ops_before and "respaldo-antes-del-lote" in backup.headers["content-disposition"]
+    c.post("/library/vid-1/acceptance/batches", json={**b1, "id": "b-5", "kind": "lote", "threshold": 0.85, "rallies": [{"startMs": 9500, "endMs": 15000}]})
+    c.patch("/library/vid-1/acceptance/batches/b-5", json={"state": "hecho", "opIds": ["op-c"]})
+    r = c.patch("/library/vid-1/acceptance/batches/b-1", json={"state": "deshecho", "undoOpIds": ["v-1"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_last"  # the log is replayed in order: latest first
+    rec = c.patch("/library/vid-1/acceptance/batches/b-5", json={"state": "deshecho", "undoOpIds": ["v-2"]}).json()["acceptance"]
+    assert rec["batches"][1]["state"] == "deshecho" and rec["batches"][1]["undoOpIds"] == ["v-2"] and rec["batches"][1]["undoneAt"]
+    assert c.patch("/library/vid-1/acceptance/batches/b-1", json={"state": "deshecho", "undoOpIds": ["v-1"]}).status_code == 200
+    rec = c.put("/library/vid-1/acceptance/skips", json={"startMs": 19500, "endMs": 25000}).json()["acceptance"]
+    assert [s["startMs"] for s in rec["skipped"]] == [19500]
+    assert c.put("/library/vid-1/acceptance/skips", json={"startMs": 19500, "endMs": 25000, "skipped": False}).json()["acceptance"]["skipped"] == []
+    assert c.get("/library/vid-1/acceptance/batches/zz/backup").status_code == 404
+    assert c.get("/library/..%2Fx/acceptance").status_code in (400, 404)

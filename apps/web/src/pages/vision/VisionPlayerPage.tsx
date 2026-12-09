@@ -8,6 +8,7 @@ import { VisionAlert } from '../../components/vision/common';
 import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsSide';
 import { GameStateBar } from '../../components/vision/GameStateBar';
 import { ProvisionalStatsPanel, type SeqClip } from '../../components/vision/ProvisionalStatsPanel';
+import { AcceptPanel } from '../../components/vision/AcceptPanel';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
 import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame, type GameState } from '../../lib/vision';
@@ -112,6 +113,8 @@ export function VisionPlayerPage() {
             missingHint={st?.gameState === false ? 'Sin estado de juego (saque / juego / sin juego): descarga «Estado de juego» en Visión → Modelos y reanaliza el video.' : null} />}
           {a && actQ.data?.chain && <ProvisionalStatsPanel chain={actQ.data.chain} videoId={id} videoLabel={video?.label ?? 'video'} matchId={video?.matchId ?? null}
             canEdit={canEdit} seek={seek} playClips={playClips} onError={setErr} />}
+          {a && actQ.data?.chain && canEdit && video?.matchId && <AcceptPanel chain={actQ.data.chain} videoId={id} matchId={video.matchId} originMs={video.originMs ?? null}
+            seek={seek} onError={setErr} />}
           {st && (st.state === 'running' || st.state === 'queued') && (
             <div className="alert alert-info" data-testid="vp-running">{st.state === 'queued' ? 'En cola para analizar…' : `Analizando… ${Math.round((st.progress?.pct ?? 0) * 100)} % · ${st.progress?.message ?? ''}`}</div>
           )}

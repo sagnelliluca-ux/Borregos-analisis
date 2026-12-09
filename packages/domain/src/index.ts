@@ -10,3 +10,4 @@ export * from './serve.js';
 export * from './report.js';
 export * from './vision.js';
 export * from './visionStats.js';
+export * from './visionAccept.js';

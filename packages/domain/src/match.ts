@@ -48,6 +48,24 @@ export interface ActionExtras {
   serve?: ServePath | null;
   /** Attack direction drawn by the scout (same frame as the serve: attacking team at the bottom). */
   attack?: ServePath | null;
+  /** The action came from the video detection and was accepted into the match (see visionAccept.ts). */
+  auto?: AutoSource | null;
+}
+
+/** Where an accepted vision action comes from: kept on the operation, so it is always traceable to its clip. */
+export interface AutoSource {
+  source: 'vision';
+  /** The model that named the action (e.g. «volleyball_analytics»). */
+  engine: string;
+  /** 0..1, after the reliability factors; 1 when you confirmed or corrected it. */
+  confidence: number;
+  videoId: string;
+  /** Moment of the action in that video. */
+  ms: number;
+  /** auto: accepted as the detection decoded it; confirmada / corregida: you reviewed it first. */
+  review: 'auto' | 'confirmada' | 'corregida';
+  /** The acceptance batch it belongs to («Deshacer lote» voids the whole batch). */
+  batchId: string;
 }
 
 export type OpPayload =

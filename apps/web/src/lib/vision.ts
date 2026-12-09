@@ -292,6 +292,31 @@ export const actionsApi = {
   deleteActions: (videoId: string) => call<{ ok: true }>('DELETE', `/library/${videoId}/actions`),
 };
 
+// ───────────── Phase C: acceptance into the match (the record and backups; ops go through /api/live) ─────────────
+export interface AcceptBatch {
+  id: string; at: string; kind: 'rally' | 'lote'; threshold: number | null; rallies: { startMs: number; endMs: number }[];
+  before: Record<string, unknown>; after?: Record<string, unknown>; backup: string; backupOps: number;
+  opIds: string[]; state: 'escribiendo' | 'hecho' | 'deshecho'; undoneAt: string | null; undoOpIds: string[];
+  summary: { actions?: number; points?: number; setStart?: boolean; label?: string };
+}
+export interface AcceptanceRecord {
+  schemaVersion: number; matchId: string | null; nearTeam: 'H' | 'A' | null; lot: { enabled: boolean; threshold: number };
+  batches: AcceptBatch[]; skipped: { startMs: number; endMs: number; at: string }[];
+}
+export const acceptanceApi = {
+  get: (videoId: string) => call<{ acceptance: AcceptanceRecord | null }>('GET', `/library/${videoId}/acceptance`),
+  setup: (videoId: string, b: { matchId?: string; nearTeam?: 'H' | 'A'; lot?: { enabled?: boolean; threshold?: number } }) =>
+    call<{ acceptance: AcceptanceRecord }>('PUT', `/library/${videoId}/acceptance/setup`, b),
+  startBatch: (videoId: string, b: { id: string; kind: 'rally' | 'lote'; threshold: number | null; matchId: string; rallies: { startMs: number; endMs: number }[];
+    before: Record<string, unknown>; backup: { ops: unknown[] }; opIds: string[]; summary: AcceptBatch['summary'] }) =>
+    call<{ acceptance: AcceptanceRecord }>('POST', `/library/${videoId}/acceptance/batches`, b),
+  finishBatch: (videoId: string, id: string, b: { state: 'hecho' | 'deshecho'; opIds?: string[]; after?: Record<string, unknown>; undoOpIds?: string[] }) =>
+    call<{ acceptance: AcceptanceRecord }>('PATCH', `/library/${videoId}/acceptance/batches/${encodeURIComponent(id)}`, b),
+  backupUrl: (videoId: string, id: string) => `/api/vision/library/${videoId}/acceptance/batches/${encodeURIComponent(id)}/backup`,
+  skip: (videoId: string, r: { startMs: number; endMs: number }, skipped: boolean) =>
+    call<{ acceptance: AcceptanceRecord }>('PUT', `/library/${videoId}/acceptance/skips`, { ...r, skipped }),
+};
+
 // ───────────── Optional components (transformers for «Estado de juego», dill for «Cancha») ─────────────
 export interface ComponentInfo {
   key: string; label: string; packages: string[]; module: string; expected: { count: number; mb: number }; license: string; why: string;

@@ -205,7 +205,10 @@ export function buildActionIndex(data: MatchData[], timing: VideoTiming = DEFAUL
         rallyWinner: rally.winner, rallyWon: rally.winner ? rally.winner === a.side : null,
         scoreBefore: a.scoreBefore, mirror: a.mirror,
         registeredAt: Date.parse(a.createdAt), eventAt: at,
-        media: resolveMedia(a.id, at, d.videos, eventAtById, preferredVideo?.[m.id]),
+        // An action accepted from the video knows its exact moment in that video.
+        media: a.extras.auto && d.videos.some((x) => x.id === a.extras.auto!.videoId)
+          ? { videoId: a.extras.auto.videoId, mediaMs: a.extras.auto.ms, pinned: true }
+          : resolveMedia(a.id, at, d.videos, eventAtById, preferredVideo?.[m.id]),
       });
     }
   }

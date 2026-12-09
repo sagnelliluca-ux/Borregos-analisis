@@ -114,6 +114,9 @@ function Report({ boot, r }: { boot: Bootstrap; r: MatchReport }) {
 
         <h2 className="rp-h2">Rendimiento de equipos y jugadores</h2>
         <Performances r={r} short={short} />
+        {(r.teams.H.unrated > 0 || r.teams.A.unrated > 0) && <p className="rp-note" data-testid="report-unrated">
+          Acciones aceptadas desde el video sin calificar: {short('H')} {r.teams.H.unrated}, {short('A')} {r.teams.A.unrated}. Cuentan en el partido
+          (y en el marcador, con su punto), pero no en intentos ni porcentajes porque nadie juzgó su calidad.</p>}
 
         <div className="rp-legend">
           <span><i className="rp-cell start">1</i> Titular con posición inicial</span>

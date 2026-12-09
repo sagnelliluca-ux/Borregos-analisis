@@ -230,6 +230,15 @@ check('serve arrow extra key → 400', (await admin.post(`/api/live/${rmatch}/op
   check('media option (camera source + live stream) stored in set.start', r2.status === 200 && st2.at(-1).payload.media?.source === 'phone' && st2.at(-1).payload.media?.stream === true, JSON.stringify(st2.at(-1)?.payload));
   check('media with unknown source → 400', (await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, media: { source: 'drone', stream: false } })] })).status === 400);
   check('track with extra key → 400', (await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'set.start', firstServe: 'H', lineups: { H: null, A: null }, track: { serve: true, attack: true, x: 1 } })] })).status === 400);
+  // An action accepted from the video detection carries where it comes from (extras.auto), strictly validated.
+  const auto = { source: 'vision', engine: 'volleyball_analytics', confidence: 0.81, videoId: randomUUID(), ms: 20270, review: 'auto', batchId: randomUUID() };
+  const r3 = await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'action', side: 'A', playerId: null, skill: 'serve', evaluation: 'sin-calificar', extras: { auto } })] });
+  const st3 = (await admin.get(`/api/live/${tm}/ops?after=0`)).data.ops;
+  check('vision action with extras.auto stored', r3.status === 200 && st3.at(-1).payload.extras.auto?.ms === 20270 && st3.at(-1).payload.extras.auto?.engine === 'volleyball_analytics', JSON.stringify(st3.at(-1)?.payload));
+  for (const [what, bad] of [['extra key', { ...auto, evil: 1 }], ['confidence > 1', { ...auto, confidence: 1.5 }], ['unknown review', { ...auto, review: 'maybe' }],
+    ['other source', { ...auto, source: 'human' }], ['missing batch', { ...auto, batchId: undefined }], ['fractional ms', { ...auto, ms: 1.5 }]]) {
+    check(`extras.auto ${what} → 400`, (await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'action', side: 'A', playerId: null, skill: 'serve', evaluation: 'sin-calificar', extras: { auto: bad } })] })).status === 400);
+  }
 }
 check('libero bad direction → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'libero', side: 'H', direction: 'sideways', liberoId: rp.lib, playerId: rp.mb2 })] })).status === 400);
 

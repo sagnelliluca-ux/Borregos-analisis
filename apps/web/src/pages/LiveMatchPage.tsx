@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { SLOTS, computeStats, formulas, type MatchState, type PlayerLine, type Side, type TeamLine } from '@volleyscope/domain';
+import { SLOTS, computeStats, formulas, unratedOf, type MatchState, type PlayerLine, type Side, type TeamLine } from '@volleyscope/domain';
 import { api } from '../lib/api';
 import { fmtDateTime } from '../lib/i18n';
 import { useLiveMatch, type Bootstrap, type RosterPlayer } from '../lib/live/useLiveMatch';
@@ -381,6 +381,8 @@ function PlayerStats({ boot, state, period }: { boot: Bootstrap; state: MatchSta
         <Segmented label="Equipo" value={side} options={(['H', 'A'] as const).map((s) => ({ value: s, label: teamShort(boot, s) }))} onChange={setSide} />
       </div>
       <TeamStats key={side} side={side} team={stats.teams[side]} lines={stats.players.filter((p) => p.side === side)} players={players} short={teamShort(boot, side)} />
+      {unratedOf(stats.teams[side]) > 0 && <p className="faint mc-unrated" data-testid="mc-unrated">
+        {unratedOf(stats.teams[side])} acciones aceptadas desde el video están sin calificar: no entran en intentos ni porcentajes.</p>}
       <details className="faint mc-formulas">
         <summary style={{ cursor: 'pointer' }}>Fórmulas</summary>
         <p>Eficacia de ataque = (Puntos − Errores − Bloqueados) / Intentos, de −1 a +1 (no es un porcentaje). Puntos % = Puntos / Intentos.

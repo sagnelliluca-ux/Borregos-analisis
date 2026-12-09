@@ -26,6 +26,12 @@ const lineup = z.object({
 }).nullable();
 const unit = z.number().min(0).max(1);
 const servePath = z.object({ x1: unit, y1: unit, x2: unit, y2: unit }).strict();
+/** An action accepted from the video detection (visionAccept.ts): where it comes from, always traceable. */
+const autoSource = z.object({
+  source: z.literal('vision'), engine: z.string().min(1).max(40), confidence: z.number().min(0).max(1),
+  videoId: z.string().min(1).max(64), ms: z.number().int().min(0).max(86_400_000),
+  review: z.enum(['auto', 'confirmada', 'corregida']), batchId: z.string().min(1).max(64),
+}).strict();
 const extras = z.object({
   startZone: z.number().int().min(1).max(9).nullish(),
   endZone: z.number().int().min(1).max(9).nullish(),
@@ -34,6 +40,7 @@ const extras = z.object({
   note: z.string().max(200).nullish(),
   serve: servePath.nullish(),
   attack: servePath.nullish(),
+  auto: autoSource.nullish(),
 }).strict();
 const payload = z.discriminatedUnion('type', [
   z.object({ type: z.literal('set.start'), firstServe: side, lineups: z.object({ H: lineup, A: lineup }), track: z.object({ serve: z.boolean(), attack: z.boolean() }).strict().nullish(), media: z.object({ source: z.enum(['none', 'phone', 'computer']), stream: z.boolean() }).strict().nullish() }),

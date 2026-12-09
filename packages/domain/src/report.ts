@@ -2,7 +2,7 @@
  * Match report (structure of the FIVB "P-2 Match result" sheet), computed from the replayed match.
  * Pure function: the same event log always gives the same report.
  */
-import { findEvaluation, type CodingDictionary, type Tone } from './dictionary.js';
+import { findEvaluation, UNRATED, type CodingDictionary, type Tone } from './dictionary.js';
 import type { MatchState, ServePath, Side } from './match.js';
 import { SLOTS, type Slot } from './rotation.js';
 import { serveLanding } from './serve.js';
@@ -70,6 +70,8 @@ export interface TeamReport {
   oppErrors: number;
   /** Points entered by hand without an action (no cause recorded). */
   otherPoints: number;
+  /** Actions accepted «sin calificar» (from the video): not attempts, counted apart. */
+  unrated: number;
   totalAtts: number;
   bestScorers: { jerseyNumber: number; name: string; won: number; atts: number }[];
   /** Team totals of the box score (team actions without a player included). */
@@ -171,8 +173,10 @@ export function buildMatchReport(full: MatchState, roster: Record<Side, ReportPl
 
     // Attempts: every attack, block and serve action of the team.
     const skills: Record<ScoringSkill, SkillTable> = { attack: { won: 0, atts: 0, top: [] }, block: { won: 0, atts: 0, top: [] }, serve: { won: 0, atts: 0, top: [] } };
+    const unrated = state.actions.filter((a) => a.side === side && a.evaluation === UNRATED).length;
     for (const a of state.actions) {
       if (a.side !== side || !(SCORING_SKILLS as readonly string[]).includes(a.skill)) continue;
+      if (a.evaluation === UNRATED) continue;  // quality unknown: not an attempt (as in stats.ts)
       const k = a.skill as ScoringSkill;
       skills[k].atts++;
       const r = a.playerId ? row(a.playerId) : null;
@@ -250,7 +254,7 @@ export function buildMatchReport(full: MatchState, roster: Record<Side, ReportPl
       side, setsWon: state.setsWon[side],
       pointsBySet: state.sets.map((s) => s.score[side]),
       totalPoints: state.sets.reduce((n, s) => n + s.score[side], 0),
-      rows: list, skills, oppErrors, otherPoints,
+      rows: list, skills, oppErrors, otherPoints, unrated,
       totalAtts: skills.attack.atts + skills.block.atts + skills.serve.atts,
       box: stats ? boxFrom(stats.teams[side] as unknown as PlayerLine, skills.attack.won + skills.block.won + skills.serve.won, teamBp, [...assists.values()].reduce((a, b) => a + b, 0)) : null,
       tendency: { serve: tendency('serve'), attack: tendency('attack') },

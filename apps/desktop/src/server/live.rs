@@ -415,7 +415,7 @@ fn short(v: &Value, max: usize) -> Option<String> { v.as_str().filter(|s| s.char
 
 fn extras(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
-    let allowed = ["startZone", "endZone", "type", "blockers", "note", "serve", "attack"];
+    let allowed = ["startZone", "endZone", "type", "blockers", "note", "serve", "attack", "auto"];
     if o.keys().any(|k| !allowed.contains(&k.as_str())) { return None; } // strict
     let mut out = Map::new();
     for (k, val) in o {
@@ -426,12 +426,30 @@ fn extras(v: &Value) -> Option<Value> {
             ("type", x) => short(x, 32).is_some(),
             ("note", x) => short(x, 200).is_some(),
             ("serve" | "attack", x) => serve_path(x).is_some(),
+            ("auto", x) => auto_source(x).is_some(),
             _ => false,
         };
         if !ok { return None; }
         out.insert(k.clone(), val.clone());
     }
     Some(Value::Object(out))
+}
+
+/** An action accepted from the video detection: exactly these keys (mirrors the zod `autoSource`). */
+fn auto_source(v: &Value) -> Option<()> {
+    let o = v.as_object()?;
+    let keys = ["source", "engine", "confidence", "videoId", "ms", "review", "batchId"];
+    if o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())) { return None; }
+    if o.get("source")?.as_str()? != "vision" { return None; }
+    let nonempty = |k: &str, max: usize| o.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty() && s.chars().count() <= max).map(|_| ());
+    nonempty("engine", 40)?; nonempty("videoId", 64)?; nonempty("batchId", 64)?;
+    let c = o.get("confidence")?.as_f64()?;
+    if !(0.0..=1.0).contains(&c) { return None; }
+    let ms = o.get("ms")?;
+    if !ms.is_i64() && !ms.is_u64() { return None; }
+    if !(0..=86_400_000).contains(&ms.as_i64()?) { return None; }
+    if !["auto", "confirmada", "corregida"].contains(&o.get("review")?.as_str()?) { return None; }
+    Some(())
 }
 
 /** Serve arrow, normalized to the full court: exactly x1,y1,x2,y2 in [0,1]. */

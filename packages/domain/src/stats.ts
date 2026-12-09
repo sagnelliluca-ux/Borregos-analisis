@@ -6,18 +6,20 @@
  * rules are configurable. Counts, ratios (0..1) and efficiencies (-1..1) are kept as
  * distinct kinds and must not be mixed.
  */
-import { findEvaluation, type CodingDictionary, type StatTag } from './dictionary.js';
+import { findEvaluation, UNRATED, type CodingDictionary, type StatTag } from './dictionary.js';
 import type { ActionRecord, MatchState, Side } from './match.js';
 
 export interface PlayerLine {
   side: Side;
   playerId: string | null; // null = team action without a player
-  serve: { att: number; ace: number; err: number };
-  reception: { att: number; perfect: number; positive: number; err: number };
-  attack: { att: number; kill: number; err: number; blocked: number };
-  block: { point: number; touch: number; err: number };
-  dig: { att: number; positive: number; err: number };
-  set: { att: number; err: number };
+  // `unrated`: actions accepted «sin calificar» (from the video detection). They are not attempts: a quality nobody
+  // judged would lower every percentage. They are counted apart so nothing disappears.
+  serve: { att: number; ace: number; err: number; unrated: number };
+  reception: { att: number; perfect: number; positive: number; err: number; unrated: number };
+  attack: { att: number; kill: number; err: number; blocked: number; unrated: number };
+  block: { point: number; touch: number; err: number; unrated: number };
+  dig: { att: number; positive: number; err: number; unrated: number };
+  set: { att: number; err: number; unrated: number };
   faults: number;
   /** Points won directly: kills + aces + block points. */
   points: number;
@@ -59,13 +61,19 @@ export const formulas = {
 function emptyLine(side: Side, playerId: string | null): PlayerLine {
   return {
     side, playerId,
-    serve: { att: 0, ace: 0, err: 0 }, reception: { att: 0, perfect: 0, positive: 0, err: 0 },
-    attack: { att: 0, kill: 0, err: 0, blocked: 0 }, block: { point: 0, touch: 0, err: 0 },
-    dig: { att: 0, positive: 0, err: 0 }, set: { att: 0, err: 0 }, faults: 0, points: 0, errorsGiven: 0,
+    serve: { att: 0, ace: 0, err: 0, unrated: 0 }, reception: { att: 0, perfect: 0, positive: 0, err: 0, unrated: 0 },
+    attack: { att: 0, kill: 0, err: 0, blocked: 0, unrated: 0 }, block: { point: 0, touch: 0, err: 0, unrated: 0 },
+    dig: { att: 0, positive: 0, err: 0, unrated: 0 }, set: { att: 0, err: 0, unrated: 0 }, faults: 0, points: 0, errorsGiven: 0,
   };
 }
 
+const RATED_SKILLS = ['serve', 'reception', 'attack', 'block', 'dig', 'set'] as const;
+
 function addAction(line: PlayerLine, a: ActionRecord, tags: StatTag[]) {
+  if (a.evaluation === UNRATED) {
+    if ((RATED_SKILLS as readonly string[]).includes(a.skill)) line[a.skill as (typeof RATED_SKILLS)[number]].unrated++;
+    return;
+  }
   const has = (t: StatTag) => tags.includes(t);
   switch (a.skill) {
     case 'serve': line.serve.att++; if (has('ace')) line.serve.ace++; if (has('serve_error')) line.serve.err++; break;
@@ -105,6 +113,11 @@ function sumInto(t: PlayerLine, l: PlayerLine) {
 export interface MatchStats {
   players: PlayerLine[];
   teams: Record<Side, TeamLine>;
+}
+
+/** Actions «sin calificar» of a line (all skills): shown next to the numbers, never inside them. */
+export function unratedOf(l: Pick<PlayerLine, (typeof RATED_SKILLS)[number]>): number {
+  return RATED_SKILLS.reduce((n, k) => n + l[k].unrated, 0);
 }
 
 export function computeStats(state: MatchState, dict: CodingDictionary, filter: StatsFilter = {}): MatchStats {
