@@ -22,7 +22,7 @@ const NAV: { label: string | null; items: NavItem[] }[] = [
     { to: '/videos', label: 'Videoteca', icon: 'library' },
   ] },
   { label: 'Visión', items: [
-    { to: '/vision/training', label: 'Entrenamiento', icon: 'scan' },
+    { to: '/vision/models', label: 'Modelos', icon: 'scan' },
   ] },
   { label: 'Administración', items: [
     { to: '/system', label: 'Centro de control', icon: 'pulse' },

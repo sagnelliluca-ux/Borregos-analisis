@@ -4,8 +4,8 @@ import { videoApi } from '../../lib/video/api';
 import { libraryApi, type BenchResult } from '../../lib/vision';
 import { JobLine, useJobWatch, VisionAlert } from './common';
 
-/** «Medir rendimiento»: time of every stage on this computer with the active model; history kept. */
-export function BenchPanel({ canEdit, hasModel }: { canEdit: boolean; hasModel: boolean }) {
+/** «Medir rendimiento»: time of every stage of the stack on this computer; history kept. */
+export function BenchPanel({ canEdit, ready }: { canEdit: boolean; ready: boolean }) {
   const vapi = useMemo(() => videoApi(), []);
   const lib = useQuery({ queryKey: ['videos'], queryFn: () => vapi.videos() });
   const hist = useQuery({ queryKey: ['vision-bench'], queryFn: libraryApi.benchHistory });
@@ -21,15 +21,16 @@ export function BenchPanel({ canEdit, hasModel }: { canEdit: boolean; hasModel: 
       <div className="panel-head"><h2>Rendimiento de esta computadora</h2></div>
       <div className="panel-body stack">
         <VisionAlert error={err} />
-        <p className="faint">Mide cada etapa con la versión activa del modelo: decodificar, detectar (FP32 y FP16), recorte del balón,
-          seguimiento, Kalman, homografía y vista previa. Elige un video de la Videoteca para medir también la decodificación real.</p>
+        <p className="faint">Mide cada etapa con los modelos descargados: decodificar, balón (FP32 y FP16, por lotes y en recorte), jugadores (yolo11l-pose),
+          seguimiento, Kalman, homografía, vista previa, acciones y estado de juego (VideoMAE). Elige un video de la Videoteca para medir también la decodificación real.
+          Las cifras que cuentan son las de tu GPU.</p>
         {canEdit && <div className="row-wrap">
           <select className="input input-sm" style={{ width: 'auto', maxWidth: 320 }} value={videoId} onChange={(e) => setVideoId(e.target.value)} aria-label="Video para medir">
             <option value="">Sin video (imagen 1080p generada)</option>
             {local.map((v) => <option key={v.id} value={v.id}>{v.label}{v.homeName ? ` · ${v.homeName} vs ${v.awayName}` : ''}</option>)}
           </select>
-          <button className="btn btn-sm btn-primary" disabled={!hasModel || (!!job && (job.status === 'queued' || job.status === 'running'))} data-testid="bench-start"
-            title={hasModel ? undefined : 'Necesita una versión activa del modelo'}
+          <button className="btn btn-sm btn-primary" disabled={!ready || (!!job && (job.status === 'queued' || job.status === 'running'))} data-testid="bench-start"
+            title={ready ? undefined : 'Descarga primero el modelo «Balón» en la pestaña Modelos'}
             onClick={async () => { setErr(null); try { setJobId((await libraryApi.bench(videoId || null)).job.id); } catch (e) { setErr(e); } }}>Medir rendimiento</button>
         </div>}
         <JobLine job={job} />
@@ -39,7 +40,7 @@ export function BenchPanel({ canEdit, hasModel }: { canEdit: boolean; hasModel: 
             <table className="table table-compact"><tbody>
               {hist.data!.history.slice(1).map((h) => (
                 <tr key={h.at}><td className="num">{new Date(h.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</td>
-                  <td>{h.gpu.device ?? 'CPU'}</td><td>{h.model?.version}</td><td className="num">{h.estimates.liveFps} FPS en vivo (est.)</td><td className="num">{h.estimates.videoFps} FPS video</td></tr>
+                  <td>{h.gpu.device ?? 'CPU'}</td><td className="num">{h.estimates.liveFps} FPS en vivo (est.)</td><td className="num">{h.estimates.videoFps} FPS video</td></tr>
               ))}
             </tbody></table>
           </details>
@@ -55,7 +56,7 @@ function BenchTable({ r }: { r: BenchResult }) {
   return (
     <div className="stack" data-testid="bench-result">
       <dl className="vision-facts">
-        <div><dt>Medido</dt><dd>{new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} · modelo {r.model?.version} a {r.model?.imgsz} px</dd></div>
+        <div><dt>Medido</dt><dd>{new Date(r.at).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} · balón a {r.model?.imgsz} px</dd></div>
         <div><dt>GPU</dt><dd>{r.gpu.cuda ? `${r.gpu.device} · ${Math.round((r.gpu.vramMb ?? 0) / 1024)} GB · CUDA ${r.gpu.cudaVersion ?? ''}` : 'Sin GPU (CPU)'}</dd></div>
         <div><dt>Memoria de GPU</dt><dd>{mem.totalMb ? `pico ${mem.peakAllocatedMb} MB · reservada ${mem.reservedMb} MB · libre ${mem.freeMb} de ${mem.totalMb} MB` : '—'}</dd></div>
       </dl>

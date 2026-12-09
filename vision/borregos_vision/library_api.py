@@ -9,10 +9,10 @@ from pathlib import Path
 import cv2
 from fastapi import APIRouter, Body
 
-from . import models
+from . import gamestate, stack
 from .errors import VisionError
 from .jobs import Jobs
-from .pipeline import analyze, bench, calibration, results, runtime
+from .pipeline import analyze, bench, calibration, results
 from .store import Paths
 
 
@@ -30,17 +30,19 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     def status_of(vid: str) -> dict:
         vdir = vdir_of(vid)
         a = results.summary(vdir)
-        active = models.active_id(p)
+        sig = stack.signature(p)
         js = jobs_for(vid)  # newest first
         live = next((j for j in js if j["status"] in ("queued", "running")), None)
         last_err = next((j for j in js if j["status"] == "error"), None)
-        out = {"videoId": vid, "activeVersion": active, "calibrated": (vdir / "calibration.json").exists(),
-               "version": a["model"]["version"] if a else None, "analyzedAt": a.get("finishedAt") if a else None,
+        out = {"videoId": vid, "calibrated": (vdir / "calibration.json").exists(), "gameState": gamestate.file(vdir).exists(),
+               "version": "volleyball_analytics" if a and a.get("stack") else (a["model"]["version"] if a else None),
+               "analyzedAt": a.get("finishedAt") if a else None,
                "ballDetectedPct": a["stats"]["ballDetectedPct"] if a else None, "fps": a["timing"]["fps"] if a else None}
         if live:
             out.update(state=live["status"], jobId=live["id"], progress=live.get("progress"))
         elif a:
-            out["state"] = "done" if not active or a["model"]["version"] == active else "stale"
+            # Out of date when it was made with other models (before the stack, or other ball / players / game-state files).
+            out["state"] = "done" if a.get("stack") == sig else "stale"
         elif last_err:
             out.update(state="error", error=last_err.get("error"), jobId=last_err["id"])
         else:
@@ -52,7 +54,8 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     @r.get("/library/analyses")
     def analyses(ids: str = ""):
         wanted = [i for i in ids.split(",") if i][:500]
-        return {"analyses": {i: status_of(results.check_id(i)) for i in wanted}, "activeVersion": models.active_id(p)}
+        return {"analyses": {i: status_of(results.check_id(i)) for i in wanted}, "stackReady": stack.ready(p),
+                "missing": [stack.MODELS[k]["label"] for k in stack.REQUIRED_FOR_ANALYSIS if not stack.present(p, k)]}
 
     @r.post("/library/{vid}/analyze")
     def start(vid: str, body: dict = Body(default={})):
@@ -60,20 +63,35 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         live = next((j for j in jobs_for(vid) if j["status"] in ("queued", "running")), None)
         if live:
             return {"job": live, "existing": True}
-        vid_, _, _ = runtime.resolve(p)  # fails clearly without an active version
+        for k in stack.REQUIRED_FOR_ANALYSIS:  # fails clearly without the ball and player models
+            stack.require(p, k)
         label = str(body.get("label") or "video")[:120]
         params = {"videoId": vid, "label": label, **_options(body)}
-        return {"job": jobs.submit("analyze", params, f"Analizar · {label} ({vid_})")}
+        return {"job": jobs.submit("analyze", params, f"Analizar · {label}")}
 
     @r.get("/library/{vid}/analysis")
     def analysis(vid: str):
         vdir = vdir_of(vid)
-        return {"analysis": results.summary(vdir), "status": status_of(vid), "calibration": calibration.video_calibration(vdir)}
+        return {"analysis": results.summary(vdir), "status": status_of(vid), "calibration": calibration.video_calibration(vdir),
+                "gameState": gamestate.read(vdir)}
+
+    @r.get("/library/{vid}/gamestate")
+    def get_gamestate(vid: str):
+        return {"gameState": gamestate.read(vdir_of(vid)), "labels": gamestate.LABELS}
+
+    @r.put("/library/{vid}/gamestate/correction")
+    def put_gamestate(vid: str, body: dict = Body(...)):
+        st = body.get("state")
+        try:
+            a, b = int(body.get("startMs")), int(body.get("endMs"))
+        except (TypeError, ValueError):
+            raise VisionError("bad_param", "startMs y endMs deben ser números.")
+        return {"gameState": gamestate.correct(vdir_of(vid), a, b, None if st is None else str(st))}
 
     @r.delete("/library/{vid}/analysis")
     def delete_analysis(vid: str):
         vdir = vdir_of(vid)
-        for f in ("analysis.json", "detections.sqlite"):
+        for f in ("analysis.json", "detections.sqlite", "gamestate.json"):
             (vdir / f).unlink(missing_ok=True)
         return {"ok": True}
 
@@ -141,7 +159,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         vid = body.get("videoId")
         if vid:
             results.video_file(videos_dir or Path("/nonexistent"), str(vid))
-        runtime.resolve(p)
+        stack.require(p, "balon")
         return {"job": jobs.submit("bench", {"videoId": vid, "iterations": body.get("iterations")}, "Medir rendimiento")}
 
     @r.get("/bench")
@@ -152,7 +170,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
 
 
 def _options(body: dict) -> dict:
-    """Analysis options the user may change (thresholds matter: a model trained briefly gives low scores)."""
+    """Analysis options the user may change (thresholds, crop size, batch, image size, game state on/off)."""
     out = {}
     for k, lo, hi in (("conf", 0.01, 0.9), ("ballStartConf", 0.01, 0.95), ("playerConf", 0.01, 0.95), ("roiSize", 160, 1024), ("batch", 1, 32), ("imgsz", 320, 1920)):
         if body.get(k) is not None:
@@ -167,6 +185,8 @@ def _options(body: dict) -> dict:
         raise VisionError("bad_param", "El tamaño de imagen debe ser múltiplo de 32.")
     if "roi" in body:
         out["roi"] = bool(body["roi"])
+    if "gameState" in body:
+        out["gameState"] = bool(body["gameState"])
     return out
 
 

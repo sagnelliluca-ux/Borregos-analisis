@@ -74,11 +74,11 @@ definido, se usa ese en su lugar. Sin FFmpeg la app sigue reproduciendo, sincron
 solo la exportación a MP4 queda desactivada.
 
 ## Módulo de visión
-**Visión → Entrenamiento** usa un servicio local en Python (ver [`VISION.md`](VISION.md)). Su código va dentro del
+**Visión → Modelos** usa un servicio local en Python (ver [`VISION.md`](VISION.md)). Su código va dentro del
 .exe. Python, PyTorch con CUDA y Ultralytics (~3 GB) se instalan con un botón, una sola vez, en
-`%LOCALAPPDATA%\BorregosPerformance\vision\runtime\`. No es un programa aparte ni un instalador. Necesita
-Windows 10 (1803+) u 11, porque usa su `curl.exe` y `tar.exe`, y para entrenar rápido una GPU NVIDIA con
-controlador 560 o más.
+`%LOCALAPPDATA%\BorregosPerformance\vision\runtime\`; los modelos de volleyball_analytics (~460 MB) se descargan
+después desde la misma pantalla. No es un programa aparte ni un instalador. Necesita Windows 10 (1803+) u 11, porque
+usa su `curl.exe` y `tar.exe`, y para analizar rápido una GPU NVIDIA con controlador 560 o más.
 
 ## Lo que no existe todavía
 Informes PDF/CSV y análisis avanzado de rotaciones no forman parte de la aplicación todavía.

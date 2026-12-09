@@ -72,22 +72,6 @@ def nvidia_smi() -> dict | None:
     return {"name": parts[0], "driver": parts[1], "memUsedMb": num(parts[2]), "memTotalMb": num(parts[3]), "utilPct": num(parts[4])}
 
 
-def training_check() -> dict:
-    """Before an action training: does nvidia-smi see the GPU and does PyTorch use it? Raises if not."""
-    from .errors import VisionError
-
-    smi = nvidia_smi()
-    i = info()
-    out = {"nvidiaSmi": smi, "torchCuda": bool(i.get("cuda")), "torchDevice": i.get("device"), "device": device()}
-    if not smi:
-        raise VisionError("no_gpu", "nvidia-smi no encuentra la GPU NVIDIA.",
-                          "Revisa que el controlador NVIDIA esté instalado (nvidia-smi debe funcionar) y vuelve a lanzar el entrenamiento.")
-    if not i.get("cuda"):
-        raise VisionError("no_cuda", "nvidia-smi ve la GPU, pero PyTorch no puede usarla.",
-                          "Reinstala el módulo en «Módulo» para que instale PyTorch con CUDA.")
-    return out
-
-
 def free_memory() -> None:
     try:
         import torch

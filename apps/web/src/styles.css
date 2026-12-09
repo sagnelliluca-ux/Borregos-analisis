@@ -1361,6 +1361,21 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .vp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); align-items: start; }
 .vp-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; position: sticky; top: 80px; }
 .vp-stage { position: relative; }
+/* Game state under the video: saque / juego / sin juego per second, your corrections outlined. */
+.gsbar { display: flex; flex-direction: column; gap: 6px; }
+.gsbar-track { position: relative; height: 22px; border-radius: 6px; overflow: hidden; background: color-mix(in srgb, var(--text-faint) 14%, transparent); }
+.gsbar-seg { position: absolute; top: 0; bottom: 0; border: 0; padding: 0; cursor: pointer; min-width: 2px; }
+.gsbar-seg.sel { box-shadow: inset 0 0 0 2px var(--text); }
+.gsbar-seg.by-you { background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255,255,255,.35) 5px 7px); }
+.gsbar-service, .gsbar-dot.gsbar-service { background: var(--accent); }
+.gsbar-play, .gsbar-dot.gsbar-play { background: var(--success); }
+.gsbar-no-play, .gsbar-dot.gsbar-no-play { background: color-mix(in srgb, var(--text-faint) 45%, transparent); }
+.gsbar-now { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); pointer-events: none; }
+.gsbar-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; align-items: center; }
+.gsbar-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; vertical-align: -1px; }
+.gsbar-current { margin-left: auto; }
+.gsbar-fix { font-size: 13px; gap: 6px; }
+.gsbar-empty { font-size: 13px; }
 .vp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .vp-cal { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .vp-cal-poly { fill: rgba(242, 176, 0, 0.12); stroke: #f2b000; stroke-width: 2; }

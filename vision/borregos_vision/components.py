@@ -1,6 +1,7 @@
 """Optional components of the vision module: Python packages installed only when you turn a feature on.
 
     estado-de-juego   transformers 5.27.0 and its small dependencies, for the game-state classifier (VideoMAE)
+    cancha            dill 0.4.1: volleyball_analytics' court model was pickled with it
 
 Installing a component never changes a package you already have:
 1. the list of installed packages is saved first (componentes/respaldos/<fecha>-antes-de-<componente>.txt);
@@ -35,7 +36,15 @@ COMPONENTS = {
         "module": "transformers",
         "expected": {"count": 19, "mb": 111},
         "license": "Apache-2.0 (transformers, Hugging Face) · dependencias con licencias MIT, Apache-2.0 y BSD",
-        "why": "Clasifica el video en saque / juego / sin juego. Se usa en «Medir rendimiento» y, desde la fase 2, para segmentar los rallies.",
+        "why": "Clasifica el video en saque / juego / sin juego para segmentar los rallies. Se instala al descargar el modelo «Estado de juego».",
+    },
+    "cancha": {
+        "label": "Cancha (dill)",
+        "packages": ["dill==0.4.1"],
+        "module": "dill",
+        "expected": {"count": 1, "mb": 0.5},
+        "license": "BSD-3-Clause (dill)",
+        "why": "El modelo de cancha de volleyball_analytics se guardó con dill: hace falta para abrirlo. Se instala al descargar el modelo «Cancha».",
     },
 }
 _LINE = re.compile(r"^\s*([+\-~])\s+([A-Za-z0-9_.\-]+)(?:==|\s@\s)(\S+)")

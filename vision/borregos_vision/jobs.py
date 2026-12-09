@@ -1,11 +1,9 @@
 """Background jobs: a persistent queue with two lanes, one job at a time per lane.
 
-    gpu lane: train, evaluate, prelabel, analyze, bench, actions, poses, actions-eval   (never two GPU jobs at once:
-              8 GB is not enough)
-    io lane:  extract, import, download, engine-download, remap   (can run while a model trains)
+    gpu lane: analyze, bench, actions, actions-eval   (never two GPU jobs at once: the GPU is shared)
+    io lane:  stack-download, component               (downloads and installs can run next to an analysis)
 
-Jobs survive restarts in jobs.json: a job that was running when the service stopped is marked «interrupted»;
-an interrupted or cancelled training can be resumed from its last checkpoint.
+Jobs survive restarts in jobs.json: a job that was running when the service stopped is marked «interrupted».
 """
 from __future__ import annotations
 
@@ -20,9 +18,8 @@ from typing import Callable
 from .errors import VisionError, friendly
 from .store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
-LANES = {"train": "gpu", "evaluate": "gpu", "prelabel": "gpu", "analyze": "gpu", "bench": "gpu",
-         "actions": "gpu", "poses": "gpu", "actions-eval": "gpu",
-         "extract": "io", "import": "io", "download": "io", "engine-download": "io", "remap": "io", "component": "io"}
+LANES = {"analyze": "gpu", "bench": "gpu", "actions": "gpu", "actions-eval": "gpu",
+         "stack-download": "io", "component": "io"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FINISHED = ("done", "error", "canceled", "interrupted")
 
@@ -91,7 +88,7 @@ class Jobs:
                 j["status"] = "interrupted"
                 j["endedAt"] = now_iso()
                 j["error"] = {"code": "interrupted", "message": "El servicio se cerró mientras este trabajo corría.",
-                              "hint": "Puedes reanudarlo." if j["kind"] == "train" else "Vuelve a lanzarlo."}
+                              "hint": "Vuelve a lanzarlo."}
         self.jobs: list[dict] = jobs
         self.save()
         self._stop = False
@@ -144,20 +141,6 @@ class Jobs:
         if killer:
             killer()
         return j
-
-    def resume(self, jid: str) -> dict:
-        with self._cv:
-            j = self.get(jid)
-            if j["kind"] != "train" or j["status"] not in ("canceled", "interrupted", "error"):
-                raise VisionError("not_resumable", "Solo se puede reanudar un entrenamiento detenido.")
-            if not (self.p.runs / jid / "train" / "weights" / "last.pt").exists():
-                raise VisionError("not_resumable", "Este entrenamiento no llegó a guardar ninguna época.", "Lánzalo de nuevo.")
-            j.update(status="queued", endedAt=None, error=None, params={**j["params"], "resume": True},
-                     progress={**(j.get("progress") or {}), "message": "En cola (reanudar)"})
-            self._cancel.discard(jid)
-            self.save()
-            self._cv.notify_all()
-            return j
 
     def delete(self, jid: str) -> None:
         with self._cv:

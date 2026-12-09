@@ -1,5 +1,7 @@
 # Fase 0 — Auditoría de volleyball_analytics como motor adicional
 
+> **Histórico.** Describe una fase anterior al cambio al stack de volleyball_analytics (diciembre de 2026). Tobio, la familia «Detección», VolleyVision, los prototipos de pose y el entrenamiento dentro de la app ya no existen; lo vigente está en [`VISION.md`](VISION.md).
+
 **No se cambió el código del proyecto.** Este documento es lo único nuevo en el repo.
 - La rama `vision` sigue en `c3a8d87`.
 - volleyball_analytics se clonó con sus submódulos en una carpeta aparte (`/home/user/terceros/volleyball_analytics`):

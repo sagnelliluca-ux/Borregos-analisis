@@ -1,10 +1,9 @@
-"""«Medir rendimiento»: how long every stage takes on this machine with the active model (job kind «bench»).
+"""«Medir rendimiento»: how long every stage takes on this machine with the volleyball_analytics stack (job «bench»).
 
-Measured: GPU and its memory, decoding (a Videoteca video or a generated 1080p picture), detection on the full
-frame (FP32 and FP16 on CUDA, one frame and batches of 8), detection in the ball crop (ROI), ByteTrack, Kalman,
-homography, the JPEG preview for the live mode; the action detectors you have (VolleyballAnalytics, VolleyVision,
-your active version) and the game-state classifier (VideoMAE, with the optional component), each with its GPU
-memory (weights and peak while it works), in FP16 on the GPU. Results are kept in vision/benchmarks/<date>.json.
+Measured: GPU and its memory, decoding (a Videoteca video or a generated 1080p picture), the ball model on the full
+frame (FP32 and FP16 on CUDA, one frame and batches of 8) and in the ball crop (ROI), the players model, ByteTrack,
+Kalman, homography, the JPEG preview for the live mode, the action model and the game-state classifier (VideoMAE),
+each with its GPU memory (weights and peak while it works). Results are kept in vision/benchmarks/<date>.json.
 """
 from __future__ import annotations
 
@@ -96,11 +95,11 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
     h, w = frames[0].shape[:2]
     check()
 
-    # ── Detection ──
-    ctx.progress(0.15, "Cargando el modelo")
+    # ── Ball (full frame, batches, crop) ──
+    ctx.progress(0.15, "Cargando el modelo de balón")
     variants = [True, False] if cuda else [False]
     for half in variants:
-        model = runtime.load(p, half=half)
+        model = runtime.load(p, "balon", half=half)
         prec = "FP16" if half else "FP32"
         ctx.progress(0.2 if half else 0.45, f"Detección {prec}")
         speeds = []
@@ -111,21 +110,31 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
         pre = round(statistics.median(s["preprocess"] for s in speeds), 2)
         inf = round(statistics.median(s["inference"] for s in speeds), 2)
         post = round(statistics.median(s["postprocess"] for s in speeds), 2)
-        stage(f"detect_{prec.lower()}", f"Detección fotograma completo {model.imgsz} px ({prec})", ms,
+        stage(f"detect_{prec.lower()}", f"Balón · fotograma completo {model.imgsz} px ({prec})", ms,
               preprocessMs=pre, inferenceMs=inf, postprocessMs=post)
         check()
         batch = frames[:8]
         bms = _median_ms(lambda: runtime.predict(model, batch, conf=0.1), max(3, n // 8)) / len(batch)
-        stage(f"detect_batch_{prec.lower()}", f"Detección por lotes de 8 ({prec}, análisis de video)", round(bms, 3))
+        stage(f"detect_batch_{prec.lower()}", f"Balón · por lotes de 8 ({prec}, análisis de video)", round(bms, 3))
         crop = frames[0][h // 3:h // 3 + ROI, w // 3:w // 3 + ROI]
         rms = _median_ms(lambda: runtime.predict(model, [crop], imgsz=ROI, conf=0.1, classes=[CLASSES.index("ball")]), n)
-        stage(f"roi_{prec.lower()}", f"Detección en recorte del balón {ROI} px ({prec})", rms)
+        stage(f"roi_{prec.lower()}", f"Balón · recorte {ROI} px ({prec})", rms)
         check()
-    out["model"] = model.describe()
+    out["model"] = {**model.describe(), "version": "volleyball_analytics"}
+
+    # ── Players (yolo11l-pose) ──
+    ctx.progress(0.6, "Jugadores")
+    pmodel = runtime.load(p, "jugadores")
+    pprec = "FP16" if pmodel.half else "FP32"
+    pms = _median_ms(lambda: runtime.predict(pmodel, [frames[0]], conf=0.25, classes=[CLASSES.index("player")]), max(3, n // 2))
+    pdets, _ = runtime.predict(pmodel, frames, conf=0.25, classes=[CLASSES.index("player")])
+    stage(f"players_{pprec.lower()}", f"Jugadores · yolo11l-pose {pmodel.imgsz} px ({pprec})", pms,
+          weightsMb=round(sum(t.numel() * t.element_size() for t in pmodel.model.model.parameters()) / 2**20, 1))
+    check()
 
     # ── Tracking, Kalman, homography, preview ──
     ctx.progress(0.8, "Seguimiento y vista previa")
-    dets, _ = runtime.predict(model, frames, conf=0.1)
+    dets = pdets
     pt = PlayerTracker(30, (h, w))
     k = [0]
     def track():
@@ -147,7 +156,7 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
     ctx.progress(0.86, "Detectores de acciones")
     _bench_actions(p, out, frames, n, stage, check)
     ctx.progress(0.93, "Estado de juego (VideoMAE)")
-    _bench_gamestate(out, frames, n, cuda, stage)
+    _bench_gamestate(p, out, frames, n, cuda, stage)
 
     ctx.progress(0.98, "Mediciones guardadas")
     out["memory"] = _gpu_mem()
@@ -200,52 +209,44 @@ def _peak_mb(fn) -> float | None:
 
 def _bench_actions(p: Paths, out: dict, frames: list[np.ndarray], n: int, stage, check) -> None:
     from ..actions import detector as det_mod
-    from ..actions import engines, job as action_job
+    from ..actions import engines
 
-    keys = []
-    va = engines.registered_version(p, "va-actions")
-    if va:
-        keys.append(f"acciones:{va['id']}")
-    elif engines.path(p, "va-actions").exists():
-        keys.append("va-actions")
-    else:
-        out["notes"].append("VolleyballAnalytics no está descargado: no se midió su detector de acciones.")
-    for k in ("vv-original", action_job.default_detector(p)):
-        if k and k not in keys and (k != "vv-original" or engines.path(p, k).exists()):
-            keys.append(k)
-    for key in keys[:3]:
-        try:
-            info = engines.resolve_detector(p, key)
-            gpu.ensure_free(600, f"el detector «{info['label']}»")
-            loaded = engines.load_detector(p, key)
-        except Exception as e:  # noqa: BLE001
-            out["notes"].append(f"No se pudo medir «{key}»: {getattr(e, 'message', str(e))}")
-            continue
-        prec = "FP16" if loaded.half else "FP32"
-        weights = sum(t.numel() * t.element_size() for t in loaded.model.model.parameters()) / 2**20
-        peak = _peak_mb(lambda: det_mod._predict(loaded, [frames[0]], 0.25))
-        ms = _median_ms(lambda: (det_mod._predict(loaded, [frames[len(out["stages"]) % len(frames)]], 0.25), _sync()), n)
-        stage(f"actions_{key.replace(':', '_')}", f"Acciones · {info['label']} ({info['imgsz']} px, {prec})", ms,
-              weightsMb=round(weights, 1), vramPeakMb=peak, engine=key)
-        check()
+    if not engines.available(p):
+        out["notes"].append("El modelo de acciones no está descargado: no se midió.")
+        return
+    try:
+        info = engines.info(p)
+        gpu.ensure_free(600, "el modelo de acciones")
+        loaded = engines.load_detector(p)
+    except Exception as e:  # noqa: BLE001
+        out["notes"].append(f"No se pudo medir el modelo de acciones: {getattr(e, 'message', str(e))}")
+        return
+    prec = "FP16" if loaded.half else "FP32"
+    weights = sum(t.numel() * t.element_size() for t in loaded.model.model.parameters()) / 2**20
+    peak = _peak_mb(lambda: det_mod._predict(loaded, [frames[0]], 0.25))
+    ms = _median_ms(lambda: (det_mod._predict(loaded, [frames[len(out["stages"]) % len(frames)]], 0.25), _sync()), n)
+    stage("actions", f"Acciones · VolleyballAnalytics ({info['imgsz']} px, {prec})", ms, weightsMb=round(weights, 1), vramPeakMb=peak, engine=engines.KEY)
+    check()
 
 
-def _bench_gamestate(out: dict, frames: list[np.ndarray], n: int, cuda: bool, stage) -> None:
+def _bench_gamestate(p: Paths, out: dict, frames: list[np.ndarray], n: int, cuda: bool, stage) -> None:
     from .. import gamestate
     from ..gamestate import preprocess
 
     if not gamestate.available():
         out["notes"].append("Estado de juego: falta el componente opcional «Estado de juego» (transformers). "
-                            "Actívalo en Visión → Entrenamiento → Módulo para medir VideoMAE.")
+                            "Se instala al descargar el modelo en Visión → Modelos.")
         return
     import torch
+
+    from .. import stack
     dev = gpu.device()
     half = dev != "cpu"
+    real = stack.present(p, "estado")
     try:
         gpu.ensure_free(800, "VideoMAE (estado de juego)")
-        before = torch.cuda.memory_allocated() if cuda else 0
-        model = gamestate.build_model(dev, half)
-        weights = (torch.cuda.memory_allocated() - before) / 2**20 if cuda else sum(t.numel() * t.element_size() for t in model.parameters()) / 2**20
+        model = gamestate.load(p).net if real else gamestate.build_model(dev, half)
+        weights = sum(t.numel() * t.element_size() for t in model.parameters()) / 2**20
     except Exception as e:  # noqa: BLE001
         out["notes"].append(f"No se pudo medir VideoMAE: {getattr(e, 'message', str(e))}")
         return
@@ -263,8 +264,8 @@ def _bench_gamestate(out: dict, frames: list[np.ndarray], n: int, cuda: bool, st
     ms = _median_ms(infer, max(3, n // 4) if not cuda else n)
     stage("gamestate", f"Estado de juego · VideoMAE-base (ventana de 1 s → 16 × 224², {'FP16' if half else 'FP32'})", ms,
           preprocessMs=pre_ms, weightsMb=round(weights, 1), vramPeakMb=peak,
-          note="Arquitectura exacta del modelo publicado con pesos aleatorios: el costo no depende de los pesos.")
-    del model, x
+          note=None if real else "Arquitectura exacta del modelo publicado con pesos aleatorios (aún no descargado): el costo no depende de los pesos.")
+    del x
     gpu.free_memory()
 
 

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { MatchReportPage } from './pages/MatchReportPage';
 import { CameraPage } from './pages/CameraPage';
 import { OverlayPage } from './pages/OverlayPage';
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import '@fontsource-variable/inter';
 import { ApiError } from './lib/api';
@@ -27,8 +27,7 @@ import { SystemPage } from './pages/SystemPage';
 import { AnalysisPage } from './pages/AnalysisPage';
 import { VideoLibraryPage } from './pages/VideoLibraryPage';
 import { DeviceVideoPage } from './pages/DeviceVideoPage';
-import { TrainingPage } from './pages/vision/TrainingPage';
-import { LabelEditor } from './pages/vision/LabelEditor';
+import { ModelsPage } from './pages/vision/ModelsPage';
 import { VisionPlayerPage } from './pages/vision/VisionPlayerPage';
 import './styles.css';
 
@@ -57,8 +56,6 @@ function Root() {
   if (!user) return <AuthPage />;
   // The match report is a printable sheet: no navigation chrome.
   if (/^\/matches\/[^/]+\/report/.test(location.pathname)) return <Routes><Route path="/matches/:id/report" element={<MatchReportPage />} /></Routes>;
-  // The label editor uses the whole screen (image as large as possible, keyboard first).
-  if (location.pathname.startsWith('/vision/label/')) return <Routes><Route path="/vision/label/:frameId" element={<LabelEditor />} /></Routes>;
   return (
     <SeasonProvider>
       <Routes>
@@ -75,7 +72,9 @@ function Root() {
           <Route path="videos/:id/vision" element={<VisionPlayerPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="system" element={<SystemPage />} />
-          <Route path="vision/training" element={<TrainingPage />} />
+          <Route path="vision/models" element={<ModelsPage />} />
+          {/* Before the volleyball_analytics stack this was «Entrenamiento». */}
+          <Route path="vision/training" element={<Navigate to="/vision/models" replace />} />
           <Route path="*" element={<div className="page"><h1>Página no encontrada</h1><Link className="link" to="/">Volver al inicio</Link></div>} />
         </Route>
       </Routes>

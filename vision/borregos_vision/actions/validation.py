@@ -4,10 +4,9 @@ The validation set = the frames of the videos you reserved for validation, with 
 (acciones/validacion_set/: images, YOLO labels with the action classes, data.yaml). It is rebuilt before each
 evaluation, so new examples count immediately.
 
-- Detector engines (VolleyVision original, your action versions): precision, recall and mAP50 per action, with
-  Ultralytics' own validation (a box counts if it overlaps the labelled player and names the right action).
-- Pose prototypes: for each labelled player (box given), the action of the nearest prototype — accuracy per action
-  and a confusion table. Prototypes never come from validation videos, so this is a fair test.
+- The action model of the stack (volleyball_analytics): precision, recall and mAP50 per action, with Ultralytics' own
+  validation in the model's classes (a box counts if it overlaps the labelled player and names the right action;
+  «receive» is our defense/reception, so your digs count as misses: the model cannot see them).
 """
 from __future__ import annotations
 
@@ -20,7 +19,20 @@ from ..errors import VisionError
 from ..jobs import Cancelled, Ctx
 from ..store import Paths
 from . import engines, examples
-from .pose import Prototypes, features
+
+
+def metrics_of(m, classes) -> dict:
+    """Overall and per-class metrics from Ultralytics' DetMetrics."""
+    p, r, map50, mapx = (float(v) for v in m.box.mean_results())
+    per = {}
+    idx = [int(i) for i in getattr(m, "ap_class_index", [])]
+    for c, name in enumerate(classes):
+        if c in idx:
+            cp, cr, c50, cx = (float(v) for v in m.class_result(idx.index(c))[:4])
+            per[name] = {"precision": cp, "recall": cr, "map50": c50, "map": cx}
+        else:
+            per[name] = None  # no instances of this class in the validation set
+    return {"metrics": {"precision": p, "recall": r, "map50": map50, "map": mapx}, "perClass": per}
 
 
 def build_set(p: Paths, names: list[str] | None = None, class_map: dict[str, str] | None = None) -> dict:
@@ -56,13 +68,11 @@ def build_set(p: Paths, names: list[str] | None = None, class_map: dict[str, str
     return {"yaml": (root / "data.yaml").as_posix(), "frames": len(by_frame), "boxes": boxes, "videos": len({e["videoId"] for e in exs})}
 
 
-def evaluate_detector(p: Paths, key: str, built: dict | None = None) -> dict:
+def evaluate_detector(p: Paths, key: str = engines.KEY, built: dict | None = None) -> dict:
     from ultralytics import YOLO
 
-    from ..train_worker import metrics_of
-
-    info = engines.resolve_detector(p, key)
-    names = info.get("names") or (engines.ENGINES.get(key) or {}).get("names")
+    info = engines.info(p, key)
+    names = info.get("names")
     cmap = info.get("classMap") or {}
     if names and list(names) != list(ACTION_CLASSES):
         built = build_set(p, list(names), cmap)
@@ -84,41 +94,9 @@ def evaluate_detector(p: Paths, key: str, built: dict | None = None) -> dict:
     return out
 
 
-def evaluate_pose(p: Paths) -> dict:
-    loaded = engines.load_pose(p)
-    protos = Prototypes(examples.prototypes(p, loaded.sha256))
-    if protos.empty:
-        raise VisionError("few_examples", "No hay ejemplos con pose fuera de los videos de validación.",
-                          f"Etiqueta al menos {examples.MIN_EXAMPLES} ejemplos por acción en otros videos.")
-    val = [e for e in examples.validation_examples(p) if e.get("poseSha") == loaded.sha256]
-    if not val:
-        raise VisionError("no_validation", "Los ejemplos de validación todavía no tienen pose.", "Calcula las poses de los ejemplos primero.")
-    conf = {c: {d: 0 for d in [*ACTION_CLASSES, "ilegible"]} for c in ACTION_CLASSES}
-    for e in val:
-        cw, ch = e["crop"][2] - e["crop"][0], e["crop"][3] - e["crop"][1]
-        r = protos.classify(features(e["keypoints"], cw, ch)) if e.get("keypoints") else None
-        guess = max(r["probs"], key=r["probs"].get) if r else "ilegible"
-        conf[e["action"]][guess] += 1
-    per = {}
-    for c in ACTION_CLASSES:
-        n = sum(conf[c].values())
-        got = sum(conf[x][c] for x in ACTION_CLASSES)
-        tp = conf[c][c]
-        pr = tp / got if got else None
-        rc = tp / n if n else None
-        per[c] = None if not n else {"n": n, "precision": round(pr, 4) if pr is not None else None, "recall": round(rc, 4),
-                                     "f1": round(2 * pr * rc / (pr + rc), 4) if pr and rc else 0.0}
-    total = sum(sum(v.values()) for v in conf.values())
-    acc = sum(conf[c][c] for c in ACTION_CLASSES) / total if total else None
-    out = {"kind": "pose", "accuracy": round(acc, 4) if acc is not None else None, "perClass": per, "confusion": conf, "examples": total,
-           "prototypes": protos.counts}
-    engines.save_eval(p, "pose", "mis-videos", out)
-    return out
-
-
 def run(ctx: Ctx, p: Paths) -> dict:
-    """The «evaluar acciones» job: every available engine (or the ones asked) on your validation set."""
-    keys = ctx.params.get("engines") or (engines.detector_keys(p) + (["pose"] if engines.pose_available(p) else []))
+    """The «evaluar acciones» job: the stack's action model on your validation set."""
+    keys = [engines.KEY]
     ctx.progress(0.02, "Preparando el conjunto de validación")
     built = build_set(p)
     out = {"set": {k: v for k, v in built.items() if k != "yaml"}, "results": {}}
@@ -127,7 +105,7 @@ def run(ctx: Ctx, p: Paths) -> dict:
             raise Cancelled()
         ctx.progress(0.05 + 0.9 * i / max(1, len(keys)), f"Evaluando {key}")
         try:
-            out["results"][key] = evaluate_pose(p) if key == "pose" else evaluate_detector(p, key, built)
+            out["results"][key] = evaluate_detector(p, key, built)
         except VisionError as e:
             out["results"][key] = {"error": e.to_dict()}
     return out

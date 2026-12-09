@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { decodeChain, VISION_SKILL_LABEL, type DecodedAction, type ReviewDecision } from '@volleyscope/domain';
 import { Switch } from '../ui';
 import { fmtMs } from '../../lib/video/api';
-import { ACTION_KEYS, ACTION_LABEL, actionsApi, ENGINE_LABEL, isActive, type ActionEngine, type ActionKey } from '../../lib/vision';
+import { ACTION_KEYS, ACTION_LABEL, actionsApi, ENGINE_LABEL, isActive, type ActionEngine } from '../../lib/vision';
 import { Progress, VisionAlert } from './common';
 
 export interface PickedPlayer { box: [number, number, number, number]; track: number | null; ms: number }
@@ -11,8 +12,17 @@ const SIDE = { near: 'Cerca', far: 'Lejos' } as const;
 const STATUS: Record<DecodedAction['status'], [string, string]> = {
   auto: ['Automática', 'badge-success'], pendiente: ['Pendiente', 'badge-warning'], confirmada: ['Confirmada', 'badge-accent'], corregida: ['Corregida', 'badge-accent'],
 };
+type View = 'pendientes' | 'todas' | 'fuera' | 'descartadas';
 
-/** «Acciones» in the Videoteca player: engine, detected actions decoded with the rally rules, pending queue, examples. */
+/** What a run-level flag of the chain means, in words. */
+function flagText(f: string): string {
+  if (f === 'defensa sin cubrir') return 'El modelo no tiene clase de defensa («receive» es recepción): cada defensa va a pendientes para que la confirmes.';
+  if (f === 'sin estado de juego') return 'Sin estado de juego: los rallies salen de los contactos con el balón. Descarga «Estado de juego» en Visión → Modelos y reanaliza el video.';
+  if (f.includes('sin validar en tus videos')) return 'Sin validar en tus videos: sus puntuaciones cuentan ×0,8 (más pendientes) hasta que lo evalúes en Visión → Modelos → Validación.';
+  return `Aviso: ${f}.`;
+}
+
+/** «Acciones» in the Videoteca player: the action model on this video, decoded with the rally rules; pending queue; validation labels. */
 export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, picking, onPicking, picked, onPickedDone }: {
   videoId: string; label: string; canEdit: boolean; analyzed: boolean; seekAndPlay: (ms: number) => void;
   picking: boolean; onPicking: (on: boolean) => void; picked: PickedPlayer | null; onPickedDone: () => void;
@@ -22,33 +32,20 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
   const q = useQuery({ queryKey: ['vision-actions', videoId], queryFn: () => actionsApi.actions(videoId),
     refetchInterval: (s) => (s.state.data?.job && isActive(s.state.data.job) ? 2000 : false) });
   const [engine, setEngine] = useState<ActionEngine | null>(null);
-  const [detector, setDetector] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<string[] | null>(null);
-  const [view, setView] = useState<'pendientes' | 'todas' | 'descartadas'>('pendientes');
+  const [view, setView] = useState<View>('pendientes');
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [note, setNote] = useState<string | null>(null);
   const chain = q.data?.chain ?? null;
   const decoded = useMemo(() => (chain ? decodeChain(chain) : null), [chain]);
-  const detectors = st.data?.detectors ?? [];
-  const posesReady = !!st.data?.counts.readyForPose && !!st.data?.engines.find((e) => e.key === 'pose')?.present;
-  const eng: ActionEngine = engine ?? chain?.engine.mode ?? (detectors.length ? 'combined' : posesReady ? 'pose' : 'detector');
-  const det = detector ?? st.data?.defaultDetector ?? detectors[0] ?? null;
-  const cards = [...(st.data?.engines ?? []), ...(st.data?.own ?? [])];
-  const card = (k: string) => cards.find((c) => c.key === k);
-  const engineName = (k: string) => card(k)?.label ?? k;
-  // Combined: one or several detectors (default: the one of the last run, else the default detector).
-  const lastDets = chain?.engine.detectors?.map((d) => d.key).filter((k) => detectors.includes(k));
-  const multi = (chosen ?? (lastDets?.length ? lastDets : det ? [det] : [])).filter((k) => detectors.includes(k));
-  const toggle = (k: string) => setChosen(multi.includes(k) ? multi.filter((x) => x !== k) : [...multi, k]);
-  const used = eng === 'combined' ? multi : det ? [det] : [];
-  const noDig = eng !== 'pose' && used.length > 0 && used.every((k) => card(k)?.partial?.defense) && !(eng === 'combined' && posesReady);
+  const available = !!st.data?.available;
+  const eng: ActionEngine = engine ?? (chain?.engine.mode === 'detector' ? 'detector' : 'combined');
   const job = q.data?.job ?? null;
   const running = !!job && isActive(job);
   const refresh = () => { void q.refetch(); void qc.invalidateQueries({ queryKey: ['vision-actions-status'] }); void qc.invalidateQueries({ queryKey: ['vision-examples'] }); };
   const act = async (fn: () => Promise<unknown>) => { setErr(null); try { await fn(); refresh(); } catch (e) { setErr(e); } };
   const review = (id: string, d: ReviewDecision | null) => act(() => actionsApi.review(videoId, id, d));
-  const canRun = analyzed && !running && ((eng === 'detector' && !!det) || (eng === 'combined' && multi.length > 0) || (eng === 'pose' && posesReady));
+  const reserved = !!q.data?.reserved;
 
   const list = !decoded ? [] : view === 'pendientes' ? decoded.pending : view === 'todas' ? decoded.actions : [];
   return (
@@ -60,55 +57,47 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
         <VisionAlert error={err ?? q.error} />
         {!analyzed && <div className="faint">Analiza primero el video: las acciones se buscan sobre el balón y los jugadores detectados.</div>}
         {canEdit && analyzed && <>
-          <div className="engine-pick" role="radiogroup" aria-label="Motor de acciones" data-testid="engine-pick">
-            {(['combined', 'detector', 'pose'] as ActionEngine[]).map((k) => (
+          <div className="engine-pick" role="radiogroup" aria-label="Cómo buscar acciones" data-testid="engine-pick">
+            {(['combined', 'detector'] as ActionEngine[]).map((k) => (
               <label key={k} className="check"><input type="radio" name={`eng-${videoId}`} checked={eng === k} onChange={() => setEngine(k)} /> {ENGINE_LABEL[k]}</label>
             ))}
           </div>
-          {eng !== 'pose' && !detectors.length && <div className="vision-hint">No hay detector de acciones: descarga «VolleyVision original» o «VolleyballAnalytics», o entrena una versión en Entrenamiento → Acciones.</div>}
-          {eng === 'detector' && detectors.length > 0 && <select className="input input-sm" value={det ?? ''} onChange={(e) => setDetector(e.target.value)} aria-label="Detector de acciones" data-testid="detector-pick">
-            {detectors.map((d) => <option key={d} value={d}>{engineName(d)}</option>)}
-          </select>}
-          {eng === 'combined' && detectors.length > 0 && <div className="detector-checks" role="group" aria-label="Detectores que opinan" data-testid="detector-checks">
-            <span className="faint">Opinan en cada contacto:</span>
-            {detectors.map((d) => (
-              <label key={d} className="check"><input type="checkbox" checked={multi.includes(d)} onChange={() => toggle(d)} data-testid={`det-${d}`} /> {engineName(d)}
-                {card(d)?.partial?.defense && <span className="faint">(sin defensa)</span>}</label>
-            ))}
-            <span className="faint">Las acciones fuertes sin contacto con el balón se listan como pendientes («posible acción sin contacto»); nunca cuentan solas.</span>
-          </div>}
-          {noDig && <div className="vision-hint" data-testid="no-dig">Defensa sin cubrir: {used.map(engineName).join(' y ')} no detecta defensas. Añade VolleyVision o la pose; si no, cada defensa irá a pendientes.</div>}
-          {eng !== 'detector' && !posesReady && <div className="faint">{eng === 'pose' ? 'El motor de pose necesita el modelo de pose y' : 'Sin pose: el combinado usará solo los detectores hasta que haya'} al menos {st.data?.counts.min ?? 5} ejemplos con pose por acción.</div>}
-          <button className="btn btn-sm btn-primary" disabled={!canRun} onClick={() => act(() => actionsApi.detect(videoId, {
-            engine: eng, detector: eng === 'detector' ? det : eng === 'combined' ? multi[0] ?? null : null, detectors: eng === 'combined' ? multi : null, label }))} data-testid="detect-actions">
+          <div className="faint">{eng === 'combined'
+            ? 'Cada contacto con el balón dispara y el modelo de acciones dice cuál fue; las reglas del rally ordenan la secuencia. Una acción fuerte sin contacto solo aparece como pendiente.'
+            : 'El modelo de acciones recorre todo el video y vota por jugador, sin mirar el balón.'}</div>
+          {!available && st.data && <div className="vision-hint" data-testid="no-action-model">Falta el modelo «Acciones»: <Link className="link" to="/vision/models">descárgalo en Visión → Modelos</Link>.</div>}
+          <button className="btn btn-sm btn-primary" disabled={!available || running} onClick={() => act(() => actionsApi.detect(videoId, { engine: eng, label }))} data-testid="detect-actions">
             {chain ? 'Volver a detectar' : 'Detectar acciones'}</button>
         </>}
         {job && running && <><Progress value={job.progress?.pct} label="Detectando acciones" /><div className="faint">{job.progress?.message ?? 'En cola…'}</div></>}
         {q.data?.lastError && !running && <div className="alert alert-error"><b>{q.data.lastError.message}</b>{q.data.lastError.hint && <div className="vision-hint">{q.data.lastError.hint}</div>}</div>}
 
         {chain && decoded && <>
-          <div className="faint" data-testid="chain-engine">{ENGINE_LABEL[chain.engine.mode]}{(chain.engine.detectors?.length ? chain.engine.detectors : chain.engine.detector ? [chain.engine.detector] : []).map((d) => ` · ${d.label}`).join('')}{chain.engine.pose ? ' · pose' : ''}
+          <div className="faint" data-testid="chain-engine">{ENGINE_LABEL[chain.engine.mode]}{chain.engine.detector ? ` · ${chain.engine.detector.label}` : ''}
+            {chain.engine.gameState ? ` · rallies del estado de juego (${chain.engine.gameState.rallies})` : ''}
             {' · '}{new Date(chain.createdAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })}</div>
           <div className="chain-summary">
             <span><b className="num">{decoded.summary.actions}</b> acciones</span>
             <span><b className="num">{decoded.summary.auto}</b> automáticas</span>
             <span><b className="num">{decoded.summary.pending}</b> pendientes</span>
             <span><b className="num">{decoded.summary.confirmed + decoded.summary.corrected}</b> revisadas</span>
+            {decoded.summary.outOfPlay > 0 && <span className="faint">{decoded.summary.outOfPlay} fuera de juego</span>}
             <span className="faint">{decoded.summary.discarded} descartadas</span>
           </div>
           <div className="chain-levels faint">Confianza: <span className="lvl lvl-alta">alta {decoded.summary.levels.alta}</span> <span className="lvl lvl-media">media {decoded.summary.levels.media}</span> <span className="lvl lvl-baja">baja {decoded.summary.levels.baja}</span></div>
-          {(chain.view === 'lateral' || chain.flags.length > 0 || chain.reliability.source !== 'mis-videos') && <div className="vision-hint" data-testid="chain-notes">
+          {(chain.view === 'lateral' || chain.flags.length > 0) && <div className="vision-hint" data-testid="chain-notes">
             {chain.view === 'lateral' && <div>Cámara lateral: todas las confianzas bajan (×{chain.reliability.view}).</div>}
-            {chain.flags.map((f) => <div key={f}>{f === 'sin pose' ? 'Sin pose: solo opinaron los detectores.' : f === 'defensa sin cubrir' ? 'Defensa sin cubrir: ningún motor elegido detecta defensas; van a pendientes.' : `Aviso: ${f}.`}</div>)}
-            {chain.reliability.source !== 'mis-videos' && <div>Confianza ajustada con los puntos débiles conocidos (defensa ×{chain.reliability.perClass.defense}); evalúa el motor en tus videos para ajustarla con datos tuyos.</div>}
+            {chain.flags.map((f) => <div key={f}>{flagText(f)}</div>)}
           </div>}
           <div className="segmented action-tabs" role="tablist" aria-label="Qué acciones ver">
-            {([['pendientes', `Pendientes ${decoded.summary.pending}`], ['todas', `Todas ${decoded.summary.actions}`], ['descartadas', `Descartadas ${decoded.summary.discarded}`]] as const).map(([k, l]) => (
-              <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>
+            {([['pendientes', `Pendientes ${decoded.summary.pending}`], ['todas', `Todas ${decoded.summary.actions}`],
+              ...(decoded.summary.outOfPlay ? [['fuera', `Fuera de juego ${decoded.summary.outOfPlay}`]] : []),
+              ['descartadas', `Descartadas ${decoded.summary.discarded}`]] as [View, string][]).map(([k, l]) => (
+              <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} data-testid={`view-${k}`}>{l}</button>
             ))}
           </div>
           <div className="vp-list action-list" data-testid="action-list">
-            {view !== 'descartadas' && !list.length && <div className="faint">{view === 'pendientes' ? 'Nada pendiente.' : 'Sin acciones.'}</div>}
+            {(view === 'pendientes' || view === 'todas') && !list.length && <div className="faint">{view === 'pendientes' ? 'Nada pendiente.' : 'Sin acciones.'}</div>}
             {list.map((a) => (
               <div key={a.id} className={`action-item st-${a.status}`} data-testid="action-item">
                 <button className="vp-item" onClick={() => { seekAndPlay(Math.max(0, a.ms - 1500)); setOpen(open === a.id ? null : a.id); }}>
@@ -122,8 +111,6 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
                 {(open === a.id || a.status === 'pendiente') && <div className="action-detail">
                   {a.reasons.length > 0 && <ul className="reasons">{a.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
                   {a.notes.length > 0 && <div className="faint">{a.notes.join(' · ')}</div>}
-                  {(a.candidate.opinions?.length ?? 0) > 1 && <div className="opinions faint" data-testid="opinions">{a.candidate.opinions!.map((o) => (
-                    <span key={o.engine}>{o.label}: <b>{ACTION_LABEL[o.class].replace(/ \/.*$/, '').toLowerCase()}</b> {Math.round(o.score * 100)} %</span>))}</div>}
                   {(() => { const fl = a.flags.filter((f) => !a.reasons.some((r) => r.toLowerCase().includes(f))); return fl.length > 0 && <div className="faint">{fl.join(' · ')}</div>; })()}
                   {canEdit && <div className="review-buttons">
                     {a.status !== 'confirmada' && <button className="btn btn-sm btn-tinted" onClick={() => review(a.id, 'confirm')} data-testid="review-confirm">Correcto</button>}
@@ -136,6 +123,17 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
                 </div>}
               </div>
             ))}
+            {view === 'fuera' && <>
+              <div className="faint">Contactos mientras el estado de juego dice «sin juego» (calentamiento, el balón después del punto). No son acciones;
+                si alguno sí lo es, corrige el estado de juego de ese tramo bajo el video y vuelve a detectar.</div>
+              {decoded.outOfPlay.map((c) => (
+                <div key={c.id} className="action-item st-descartada" data-testid="out-of-play-item">
+                  <button className="vp-item" onClick={() => seekAndPlay(Math.max(0, c.ms - 1500))}>
+                    <span className="num">{fmtMs(c.ms)}</span><span className="faint">{c.track != null ? `jugador #${c.track}` : 'sin jugador'}</span>
+                  </button>
+                </div>
+              ))}
+            </>}
             {view === 'descartadas' && decoded.discarded.map((d) => (
               <div key={d.candidate.id} className="action-item st-descartada">
                 <button className="vp-item" onClick={() => seekAndPlay(Math.max(0, d.candidate.ms - 1500))}>
@@ -145,29 +143,29 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
               </div>
             ))}
           </div>
-          <div className="faint vp-note">Nada de esto se escribe al partido: es la cadena propuesta. Aceptarla en el partido llegará con equipos, jugadores y resultados (fases 2 y 3).</div>
+          <div className="faint vp-note">Nada de esto se escribe al partido: es la cadena propuesta. Primero llegará la estadística provisional por video; después, aceptarla en el partido con revisión.</div>
         </>}
 
         <div className="examples-box" data-testid="examples-box">
-          <div className="row-wrap"><b>Ejemplos de este video</b><span className="faint">{q.data?.examples.length ?? 0}</span><div className="spacer" />
+          <div className="row-wrap"><b>Validación</b><span className="faint">{q.data?.examples.length ?? 0} etiquetas</span><div className="spacer" />
             <label className="row-wrap" style={{ gap: 6 }}><span className="faint">Reservado para validación</span>
-              <Switch checked={!!q.data?.reserved} disabled={!canEdit} label="Reservado para validación" onChange={(v) => act(() => actionsApi.setValidation(videoId, v))} /></label>
+              <Switch checked={reserved} disabled={!canEdit} label="Reservado para validación" onChange={(v) => act(() => actionsApi.setValidation(videoId, v))} /></label>
           </div>
-          {canEdit && analyzed && !picking && !picked && <button className="btn btn-sm btn-tinted" onClick={() => { setNote(null); onPicking(true); }} data-testid="add-example">Añadir ejemplo</button>}
+          {!reserved && <div className="faint">Reserva uno o dos videos tuyos para validación y etiqueta sus acciones a mano: así se mide el modelo en tus videos (Visión → Modelos → Validación).</div>}
+          {reserved && canEdit && analyzed && !picking && !picked && <button className="btn btn-sm btn-tinted" onClick={() => { setNote(null); onPicking(true); }} data-testid="add-example">Etiquetar una acción</button>}
           {picking && <div className="vision-hint">Pausa en el momento del toque y toca al jugador en el video. <button className="btn btn-sm btn-ghost" onClick={() => onPicking(false)}>Cancelar</button></div>}
           {picked && <div className="stack" data-testid="example-choose">
             <span>Jugador {picked.track != null ? `#${picked.track}` : ''} en {fmtMs(picked.ms)}: ¿qué acción hace?</span>
             <div className="review-buttons">{ACTION_KEYS.map((k) => (
               <button key={k} className="btn btn-sm" data-testid={`example-${k}`} onClick={() => act(async () => {
                 const r = await actionsApi.addExample(videoId, { ms: picked.ms, box: picked.box, action: k, track: picked.track });
-                const c = r.counts.perAction[k];
-                setNote(`Guardado: ${ACTION_LABEL[k].toLowerCase()} — ${q.data?.reserved ? `${c.validation} de validación` : `${c.prototypes} ejemplos de esta acción`}.`);
+                setNote(`Guardado: ${ACTION_LABEL[k].toLowerCase()} — ${r.counts.perAction[k].validation} de validación.`);
                 onPickedDone();
-              })}>{ACTION_LABEL[k as ActionKey]}</button>
+              })}>{ACTION_LABEL[k]}</button>
             ))}<button className="btn btn-sm btn-ghost" onClick={onPickedDone}>Cancelar</button></div>
           </div>}
           {note && <div className="text-success" data-testid="example-saved">{note}</div>}
-          {q.data?.reserved && <div className="faint vp-note">Video de validación: marca <b>todas</b> las acciones visibles en cada fotograma que etiquetes; no se usan como prototipos.</div>}
+          {reserved && <div className="faint vp-note">En cada fotograma que etiquetes, marca <b>todas</b> las acciones visibles.</div>}
         </div>
       </div>
     </section>

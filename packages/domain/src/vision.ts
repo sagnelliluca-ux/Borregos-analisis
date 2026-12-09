@@ -2,7 +2,9 @@
  * Decoding the action candidates found on a video (chain.json, written by the vision module) with the rally rules.
  *
  * The vision module only says, for each candidate (a ball contact, or a run of detector boxes on one player), how
- * much each engine believes it was a block, a dig/reception, a serve, a set or an attack. The sequence is decided
+ * much the action model (volleyball_analytics) believes it was a block, a dig/reception, a serve, a set or an attack.
+ * The rallies come from the game state (saque → juego → sin juego) when the analysis has it; a contact during
+ * «sin juego» is listed apart (`outOfPlay`) and never decoded as an action. The sequence is decided
  * here with the same grammar the live controller uses (`continuation` in flow.ts): a rally starts with a serve, the
  * reception is the other side's first contact, then set and attack on that side, then block or dig on the other…
  * The decoder picks, for each rally, the labelling with the best evidence that breaks the fewest rules (dynamic
@@ -50,10 +52,11 @@ export interface VisionCandidate {
   det?: Partial<Record<VisionClass, number>> | null;
   /** Each detector's own opinion (combined engine with one or several detectors). */
   dets?: Record<string, Partial<Record<VisionClass, number>> | null> | null;
-  /** The best action of each engine that had an opinion (detectors and pose). */
+  /** The best action of each engine that had an opinion. */
   opinions?: EngineOpinion[] | null;
   /** Engines that saw «defense» here and can tell a dig (volleyball_analytics only sees receptions). */
   digBy?: string[] | null;
+  /** Only in chains written before the volleyball_analytics stack (pose prototypes). */
   pose?: { probs: Partial<Record<VisionClass, number>>; similarity: number; frames: number } | null;
   raw?: Partial<Record<VisionClass, number>> | null;
   /** After the reliability factors (weak action, side camera). */
@@ -61,24 +64,31 @@ export interface VisionCandidate {
   flags: string[];
 }
 export type ReviewDecision = 'confirm' | 'discard' | VisionClass;
+/** A rally: from the game state (serviceMs: where the serve was seen; flags e.g. «sin saque visto»), else from the contacts. */
+export interface VisionRally { startMs: number; endMs: number; ids: string[]; serviceMs?: number | null; flags?: string[] }
 export interface VisionChain {
   schemaVersion: number;
   videoId: string;
   createdAt: string;
   engine: {
+    /** «pose» only in chains written before the volleyball_analytics stack. */
     mode: 'pose' | 'detector' | 'combined';
     detector: { key: string; label: string; sha256: string; imgsz: number } | null;
     detectors?: { key: string; label: string; sha256: string; imgsz: number; origin?: string | null; partial?: Partial<Record<VisionClass, string>> }[];
-    /** false: no chosen engine can tell a dig (only volleyball_analytics, without pose). */
+    /** false: the action model cannot tell a dig (volleyball_analytics has no dig class: «receive» is a reception). */
     digCovered?: boolean;
-    pose: { sha256: string; prototypes: Record<string, number> } | null;
+    pose?: { sha256: string; prototypes: Record<string, number> } | null;
+    /** The game state the rallies come from (null: the analysis has none, rallies from the ball contacts). */
+    gameState?: { sha256: string | null; rallies: number } | null;
   };
   view: 'fondo' | 'lateral' | 'desconocida';
   calibrated: boolean;
-  reliability: { perClass: Record<VisionClass, number>; view: number; viewName: string; source: string };
+  reliability: { perClass: Record<VisionClass, number>; view: number; viewName: string; source: string; unvalidated?: number; unvalidatedEngines?: string[] };
   flags: string[];
   candidates: VisionCandidate[];
-  rallies: { startMs: number; endMs: number; ids: string[] }[];
+  rallies: VisionRally[];
+  /** Contacts during «sin juego» (game state): shown apart, never part of a rally. */
+  outOfPlay?: string[];
   reviews: Record<string, { decision: ReviewDecision; at: string; carried?: boolean }>;
   stats: Record<string, number>;
 }
@@ -114,12 +124,14 @@ export interface DecodeOptions {
 export const DEFAULT_DECODE: DecodeOptions = { minConf: 0.5, minMargin: 0.15 };
 
 export interface DecodedChain {
-  rallies: { index: number; startMs: number; endMs: number; actions: DecodedAction[] }[];
+  rallies: { index: number; startMs: number; endMs: number; serviceMs: number | null; flags: string[]; actions: DecodedAction[] }[];
   actions: DecodedAction[];
   pending: DecodedAction[];
   /** Candidates the sequence (or you) set aside as «not an action». */
   discarded: { candidate: VisionCandidate; byYou: boolean; reasons: string[] }[];
-  summary: { actions: number; auto: number; pending: number; confirmed: number; corrected: number; discarded: number;
+  /** Contacts during «sin juego» (game state): not actions, listed so nothing disappears silently. */
+  outOfPlay: VisionCandidate[];
+  summary: { actions: number; auto: number; pending: number; confirmed: number; corrected: number; discarded: number; outOfPlay: number;
     byClass: Record<VisionClass, number>; bySkill: Record<VisionSkill, number>; levels: Record<ConfidenceLevel, number> };
 }
 
@@ -236,7 +248,10 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
   const reviews = chain.reviews ?? {};
   const rallies: DecodedChain['rallies'] = [];
   const discarded: DecodedChain['discarded'] = [];
-  const groups = chain.rallies?.length ? chain.rallies : [{ startMs: 0, endMs: 0, ids: chain.candidates.map((c) => c.id) }];
+  const out = new Set(chain.outOfPlay ?? []);
+  const outOfPlay = chain.candidates.filter((c) => out.has(c.id));
+  const groups: VisionRally[] = (chain.rallies?.length ? chain.rallies : [{ startMs: 0, endMs: 0, ids: chain.candidates.map((c) => c.id) }])
+    .map((g) => ({ ...g, ids: g.ids.filter((id) => !out.has(id)) }));
   groups.forEach((g, ri) => {
     const inRally = g.ids.map((id) => byId.get(id)).filter((c): c is VisionCandidate => !!c);
     const all = inRally.filter((c) => c.kind !== 'sin-jugador' && c.kind !== 'sin-contacto').sort((a, b) => a.ms - b.ms);
@@ -298,7 +313,7 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
         // A dig only an engine without a dig class saw (volleyball_analytics' «receive» is a reception).
         if (skill === 'dig' && Array.isArray(c.digBy) && c.digBy.length === 0) {
           reasons.push(chain.engine.digCovered === false
-            ? 'Defensa sin cubrir: ningún motor elegido detecta defensas (VolleyballAnalytics no tiene esa clase)'
+            ? 'Defensa sin cubrir: el modelo de acciones no tiene clase de defensa («receive» es recepción): confírmala'
             : 'Defensa vista solo por un motor que no detecta defensas: confírmala');
         }
         if (reasons.length) status = 'pendiente';
@@ -325,7 +340,7 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
         reasons: reviewed ? [] : ['Posible acción sin contacto con el balón'], notes: [], alternatives, flags: c.flags, candidate: c });
     }
     actions.sort((a, b) => a.ms - b.ms);
-    rallies.push({ index: ri, startMs: g.startMs, endMs: g.endMs, actions });
+    rallies.push({ index: ri, startMs: g.startMs, endMs: g.endMs, serviceMs: g.serviceMs ?? null, flags: g.flags ?? [], actions });
   });
   const actions = rallies.flatMap((r) => r.actions);
   const byClass = Object.fromEntries(VISION_CLASSES.map((k) => [k, 0])) as Record<VisionClass, number>;
@@ -333,11 +348,11 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
   const levels: Record<ConfidenceLevel, number> = { alta: 0, media: 0, baja: 0 };
   for (const a of actions) { byClass[a.visionClass]++; bySkill[a.skill]++; levels[a.level]++; }
   return {
-    rallies, actions, pending: actions.filter((a) => a.status === 'pendiente'), discarded,
+    rallies, actions, pending: actions.filter((a) => a.status === 'pendiente'), discarded, outOfPlay,
     summary: {
       actions: actions.length, auto: actions.filter((a) => a.status === 'auto').length, pending: actions.filter((a) => a.status === 'pendiente').length,
       confirmed: actions.filter((a) => a.status === 'confirmada').length, corrected: actions.filter((a) => a.status === 'corregida').length,
-      discarded: discarded.length, byClass, bySkill, levels,
+      discarded: discarded.length, outOfPlay: outOfPlay.length, byClass, bySkill, levels,
     },
   };
 }

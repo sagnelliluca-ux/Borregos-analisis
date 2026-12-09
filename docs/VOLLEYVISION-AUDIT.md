@@ -1,5 +1,7 @@
 # Fase 0 — Auditoría VolleyVision + cadena completa del rally
 
+> **Histórico.** Describe una fase anterior al cambio al stack de volleyball_analytics (diciembre de 2026). Tobio, la familia «Detección», VolleyVision, los prototipos de pose y el entrenamiento dentro de la app ya no existen; lo vigente está en [`VISION.md`](VISION.md).
+
 No se cambió nada del proyecto. La rama `vision` sigue en `03ace15`.
 VolleyVision se clonó y probó aparte, en la carpeta de trabajo:
 - commit `b284ac848dc1d00b2a7a58ea84ef768db9bd3065`, del 20-06-2025;

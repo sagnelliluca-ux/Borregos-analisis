@@ -1,7 +1,7 @@
-"""The active model version, loaded once per process and reused by every job (analysis, pre-labelling, live).
+"""The models of the stack (stack.py), loaded once per process and reused by every job (analysis, actions, live).
 
-A loaded model is keyed by (version, SHA-256 of model.pt, precision); activating another version loads it on the next
-request, and at most two models stay in memory (VRAM is shared with training and the live mode).
+A loaded model is keyed by (name, SHA-256 of its file, precision); at most three stay in memory (VRAM is shared
+with the live mode), and before loading one the free GPU memory is checked.
 """
 from __future__ import annotations
 
@@ -14,14 +14,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .. import CLASSES, gpu
+from .. import CLASSES, gpu, stack
 from ..errors import VisionError
-from ..models import active_id, get_version, model_path, sha256, update_version
 from ..store import Paths
 
 _LOCK = threading.RLock()
 _CACHE: "OrderedDict[tuple, Loaded]" = OrderedDict()
-MAX_LOADED = 2
+MAX_LOADED = 3
 
 
 @dataclass
@@ -40,37 +39,31 @@ class Loaded:
                 "device": self.device, "backend": "pytorch"}
 
 
-def _model_sha(p: Paths, vid: str) -> str:
-    """SHA-256 of a version's weights, computed once and kept in its metadata."""
-    meta = get_version(p, vid)
-    sha = meta.get("sha256")
-    if not sha:
-        sha = sha256(model_path(p, vid))
-        update_version(p, vid, {"sha256": sha})
-    return sha
+def _ball_map(names: dict[int, str]) -> dict[int, int]:
+    """The ball model: its single class («ball» / «volleyball») is our ball."""
+    m = {k: CLASSES.index("ball") for k, v in names.items() if v in ("ball", "volleyball", "sports ball")}
+    if not m:
+        raise VisionError("bad_model", "El modelo de balón no tiene la clase balón.")
+    return m
 
 
-def resolve(p: Paths, version: str | None = None) -> tuple[str, str, int]:
-    vid = version or active_id(p)
-    if not vid:
-        raise VisionError("no_model", "No hay una versión activa del modelo.", "Entrena una versión o activa una en Visión → Entrenamiento → Modelos.")
-    meta = get_version(p, vid)
-    return vid, _model_sha(p, vid), int((meta.get("params") or {}).get("imgsz", 960))
+def _player_map(names: dict[int, str]) -> dict[int, int]:
+    """The pose model (COCO): «person» is our player."""
+    m = {k: CLASSES.index("player") for k, v in names.items() if v == "person"}
+    if not m:
+        raise VisionError("bad_model", "El modelo de jugadores no detecta personas.")
+    return m
 
 
-def load(p: Paths, version: str | None = None, *, half: bool | None = None) -> Loaded:
-    """The detection model (ball, player, net): the active version of the family «deteccion», or `version`."""
-    vid, sha, imgsz = resolve(p, version)
+CLASS_MAPS = {"balon": _ball_map, "jugadores": _player_map}
 
-    def class_map(names: dict[int, str]) -> dict[int, int]:
-        m = {k: CLASSES.index(v) for k, v in names.items() if v in CLASSES}
-        if "ball" not in names.values() and "volleyball" in names.values():  # tolerate a model trained as «volleyball»
-            m[[k for k, v in names.items() if v == "volleyball"][0]] = CLASSES.index("ball")
-        if not m:
-            raise VisionError("bad_model", f"La versión {vid} no detecta balón ni jugadores.", "Activa una versión entrenada con las clases balón y jugador.")
-        return m
 
-    return load_weights(vid, model_path(p, vid), sha, imgsz, class_map, half=half)
+def load(p: Paths, key: str, *, half: bool | None = None) -> Loaded:
+    """A model of the stack by key: «balon», «jugadores», «cancha» (the action detector: actions/engines.py)."""
+    stack.require(p, key)
+    m = stack.MODELS[key]
+    class_map = CLASS_MAPS.get(key, lambda names: {k: 0 for k in names})
+    return load_weights(key, stack.path(p, key), stack.sha_of(p, key), m["imgsz"], class_map, half=half, task=m["task"])
 
 
 def load_weights(name: str, path, sha: str, imgsz: int, class_map_of, *, half: bool | None = None, task: str | None = None) -> Loaded:
@@ -107,6 +100,11 @@ def unload_all() -> None:
     gpu.free_memory()
 
 
+def precision(half: bool) -> dict:
+    """FP16 on the GPU (Ultralytics 8.4: `quantize=16`, which replaced the deprecated `half`), FP32 otherwise."""
+    return {"quantize": 16} if half else {}
+
+
 def predict(loaded: Loaded, images: list[np.ndarray], *, imgsz: int | None = None, conf: float = 0.1,
             classes: list[int] | None = None) -> tuple[list[tuple[np.ndarray, np.ndarray, np.ndarray]], dict]:
     """Batch inference. Returns per image (xyxy px float32 (N,4), conf (N,), our class index (N,)) and the mean
@@ -116,8 +114,8 @@ def predict(loaded: Loaded, images: list[np.ndarray], *, imgsz: int | None = Non
         model_classes = [k for k, v in loaded.class_map.items() if v in classes]
     t0 = time.perf_counter()
     with loaded.lock:  # one inference at a time per model (shared by jobs and the live mode)
-        res = loaded.model.predict(images, imgsz=imgsz or loaded.imgsz, conf=conf, half=loaded.half, device=loaded.device,
-                                   classes=model_classes, verbose=False)
+        res = loaded.model.predict(images, imgsz=imgsz or loaded.imgsz, conf=conf, device=loaded.device,
+                                   classes=model_classes, verbose=False, **precision(loaded.half))
     wall = (time.perf_counter() - t0) * 1000
     out = []
     speed = {"preprocess": 0.0, "inference": 0.0, "postprocess": 0.0}

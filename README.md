@@ -70,9 +70,10 @@ fijar la dirección que se codifica en el QR.
 pnpm test
 ```
 
-Vision module (Python service for Visión → Entrenamiento, see [`docs/VISION.md`](docs/VISION.md)):
-`cd vision && .venv/bin/python -m pytest -q`; its e2e is `node e2e/vision.mjs` with the API started with
-`VISION_PYTHON=<python of that environment>`.
+Vision module (Python service for Visión → Modelos, running the volleyball_analytics stack, see
+[`docs/VISION.md`](docs/VISION.md)): `cd vision && .venv/bin/python -m pytest -q`; its e2e is
+`node e2e/vision-stack.mjs` with the API started with `VISION_PYTHON=<python of that environment>` and the stack
+models in `<DATA_DIR>/vision/models/stack/` (all but «cancha»).
 
 Runs domain unit tests and API integration tests (the latter against the
 `volleyscope_test` database, which is wiped per test file; override with

@@ -1,8 +1,11 @@
-"""Analysis of a stored Videoteca video with the active model version (job kind «analyze», GPU lane).
+"""Analysis of a stored Videoteca video with the volleyball_analytics stack (job kind «analyze», GPU lane).
 
-Decoding runs in its own thread (bounded queue); detection runs in batches on the full frame; when the ball is
-tracked but the full frame misses it, the model looks again in a crop around the Kalman prediction at native
-resolution (ROI). Players go through ByteTrack, feet are projected on the court when the video is calibrated.
+Decoding runs in its own thread (bounded queue). Per batch of frames:
+- the ball: the stack's ball model (YOLOv8n-seg) on the full frame; when the ball is tracked but the full frame misses
+  it, the model looks again in a crop around the Kalman prediction at native resolution (ROI);
+- the players: yolo11l-pose (persons), through ByteTrack; feet projected on the court when the video is calibrated;
+- the game state: every second of video becomes one window (16 frames, the whole picture at 224×224) that VideoMAE
+  classifies as service / play / no-play → <video>.vision/gamestate.json (segments and rallies: gamestate/segments.py).
 """
 from __future__ import annotations
 
@@ -15,17 +18,21 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .. import CLASSES, frames as frames_mod
+from .. import CLASSES, gamestate, stack
 from ..errors import VisionError
+from ..gamestate import preprocess as gs_pre
 from ..jobs import Cancelled, Ctx
-from ..store import Paths, now_iso, read_json
+from ..store import Paths, now_iso, write_json
 from . import calibration, results, runtime
 from .ball import BallTracker, candidates, interpolate_gaps
 from .players import PlayerTracker
 
 BALL, PLAYER = CLASSES.index("ball"), CLASSES.index("player")
+COURT_MARGIN = (1.5, 3.0)  # metres beyond the side lines / the end lines (servers stand behind the end line)
 # conf: minimum score of any candidate; ballStartConf: to start (or restart) following the ball; playerConf: to track a player.
-DEFAULTS = {"batch": 8, "roi": True, "roiSize": 384, "conf": 0.1, "ballStartConf": 0.35, "playerConf": 0.25, "maxGap": 12, "imgsz": None}
+# gameState: classify the game state when its model is downloaded; gsBatch: windows per VideoMAE call.
+DEFAULTS = {"batch": 8, "roi": True, "roiSize": 384, "conf": 0.1, "ballStartConf": 0.35, "playerConf": 0.25, "maxGap": 12, "imgsz": None,
+            "gameState": True, "gsBatch": 4}
 
 
 def _decoder(path: str, q: "queue.Queue", stop: threading.Event, stats: dict) -> None:
@@ -50,19 +57,42 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
     vid = ctx.params["videoId"]
     path = results.video_file(videos_dir, vid)
     vdir = results.vision_dir(videos_dir, vid)
-    info = frames_mod.probe(path)
+    info = results.probe(path)
     w, h = info["width"], info["height"]
     fps = info.get("fps") or 30.0
     duration = info.get("durationMs") or 0
-    ctx.progress(0.0, "Cargando el modelo")
-    model = runtime.load(p)
+    ctx.progress(0.0, "Cargando los modelos")
+    model = runtime.load(p, "balon")
+    pmodel = runtime.load(p, "jugadores")
+    gs_model = None
+    if q_["gameState"] and stack.present(p, "estado") and gamestate.available():
+        gs_model = gamestate.load(p)
+    win = gs_pre.window_frames(fps)
+    picks = set(gs_pre.sample_indices(win))
+    gs_buf: dict[int, list] = {}     # window index → preprocessed frames
+    gs_ready: list[tuple[int, int]] = []  # (window index, frames in it)
+    gs_windows: list[dict] = []
+    gs_ms: dict[int, list[int]] = {}
     cal = calibration.video_calibration(vdir)
     H = calibration.homography(cal, w, h) if cal else None
 
     writer = results.Writer(vdir)
     stop = threading.Event()
     q: "queue.Queue" = queue.Queue(maxsize=48)
-    st = {"decode": 0.0, "infer": 0.0, "roi": 0.0, "roiCalls": 0, "roiFound": 0, "track": 0.0, "write": 0.0}
+    st = {"offCourt": 0, "decode": 0.0, "infer": 0.0, "players": 0.0, "roi": 0.0, "roiCalls": 0, "roiFound": 0, "track": 0.0, "write": 0.0, "gs": 0.0, "gsWindows": 0}
+
+    def classify_ready(final: bool = False):
+        """VideoMAE on the complete windows (in small batches); the last, partial window at the end."""
+        while gs_ready and (final or len(gs_ready) >= int(q_["gsBatch"])):
+            chunk, gs_ready[:] = gs_ready[:int(q_["gsBatch"])], gs_ready[int(q_["gsBatch"]):]
+            t = time.perf_counter()
+            xs = np.stack([np.stack([gs_buf[k][j] for j in gs_pre.sample_indices(len(gs_buf[k]))]) for k, _ in chunk])
+            for (k, _), r in zip(chunk, gs_model.classify(xs)):
+                ms = gs_ms[k]
+                gs_windows.append({"i": k, "startMs": ms[0], "endMs": ms[1], **r})
+                del gs_buf[k]
+            st["gs"] += time.perf_counter() - t
+            st["gsWindows"] += len(chunk)
     dec = threading.Thread(target=_decoder, args=(str(path), q, stop, st), daemon=True)
     ball = BallTracker(w, h, float(q_["ballStartConf"]), fps)
     players = PlayerTracker(fps, (h, w))
@@ -87,9 +117,23 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
             if ctx.cancelled():
                 raise Cancelled()
             t0 = time.perf_counter()
-            dets, _ = runtime.predict(model, [b[2] for b in batch], imgsz=q_["imgsz"] or model.imgsz, conf=q_["conf"], classes=[BALL, PLAYER])
+            imgs = [b[2] for b in batch]
+            dets, _ = runtime.predict(model, imgs, imgsz=q_["imgsz"] or model.imgsz, conf=q_["conf"], classes=[BALL])
             st["infer"] += time.perf_counter() - t0
-            for (i, ms, img), (xyxy, cf, cl) in zip(batch, dets):
+            t0 = time.perf_counter()
+            pdets, _ = runtime.predict(pmodel, imgs, conf=min(float(q_["playerConf"]), 0.25), classes=[PLAYER])
+            st["players"] += time.perf_counter() - t0
+            if gs_model is not None:
+                for i, ms, img in batch:
+                    k, j = divmod(i, win)
+                    if j in picks:
+                        gs_buf.setdefault(k, []).append(gs_pre.frame_to_input(img))
+                    m = gs_ms.setdefault(k, [ms, ms])
+                    m[1] = ms + int(1000 / fps)
+                    if j == win - 1:
+                        gs_ready.append((k, win))
+                classify_ready()
+            for (i, ms, img), (xyxy, cf, cl), (pxy, pcf, pcl) in zip(batch, dets, pdets):
                 t1 = time.perf_counter()
                 pred = ball.predicted()
                 cands = candidates(xyxy[cl == BALL], cf[cl == BALL], "det")
@@ -107,8 +151,16 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
                         cands += roi_c
                 state = ball.update(cands)
                 balls.append(state)
-                pm = (cl == PLAYER) & (cf >= q_["playerConf"])
-                tracks = players.update(i, xyxy[pm], cf[pm])
+                pm = (pcl == PLAYER) & (pcf >= q_["playerConf"])
+                pxy_, pcf_ = pxy[pm], pcf[pm]
+                if H is not None and len(pxy_):
+                    # A generic person model also sees referees, bench and crowd: with a calibration, only the persons
+                    # whose feet are on the court (plus a margin for the zones behind the lines) are followed.
+                    on = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for b in pxy_]))
+                    keep = (on[:, 0] >= -COURT_MARGIN[0]) & (on[:, 0] <= 9 + COURT_MARGIN[0]) & (on[:, 1] >= -COURT_MARGIN[1]) & (on[:, 1] <= 18 + COURT_MARGIN[1])
+                    st["offCourt"] += int((~keep).sum())
+                    pxy_, pcf_ = pxy_[keep], pcf_[keep]
+                tracks = players.update(i, pxy_, pcf_)
                 feet = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for _, b, _ in tracks])) if H is not None and tracks else None
                 prow = []
                 for k, (tid, b, s) in enumerate(tracks):
@@ -129,6 +181,13 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
                 ctx.progress(min(0.98, pct), f"{done_frames} fotogramas · {rate:.1f} fps", fps=round(rate, 1))
         if ctx.cancelled():
             raise Cancelled()
+        if gs_model is not None:
+            last = max(gs_buf) if gs_buf else None
+            # The last, partial second is classified only if it has at least half of its 16 frames.
+            if last is not None and all(k != last for k, _ in gs_ready) and len(gs_buf[last]) >= gs_pre.FRAMES // 2:
+                gs_ready.append((last, len(gs_buf[last])))
+            gs_ready[:] = [x for x in gs_ready if x[0] in gs_buf]
+            classify_ready(final=True)
         # Second pass, only possible on a stored video: fill short gaps between two detections.
         filled_states, filled = interpolate_gaps(balls, int(q_["maxGap"]))
         writer.set_balls([(i, _ball_row(s, w, h)) for i, (a, s) in enumerate(zip(balls, filled_states)) if a is not s])
@@ -138,15 +197,29 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
         msl = _frame_ms(writer)
         stats = _stats(filled_states, msl, fps, st, n, filled, frames_with_players, n_players, len(players.seen), time.time() - t_start, w)
         stats["stats"]["staticDropped"] = ball.static_drops
+        stats["stats"]["offCourtDropped"] = st["offCourt"]
+        gs_out = None
+        if gs_model is not None and gs_windows:
+            gs_windows.sort(key=lambda x: x["i"])
+            gs_out = {"schemaVersion": 1, "model": {"key": "estado", "sha256": gs_model.sha256, "half": gs_model.half, "device": gs_model.device},
+                      "windowS": gs_pre.WINDOW_S, "framesPerWindow": win, "sampled": gs_pre.FRAMES, "createdAt": now_iso(),
+                      "windows": [{k_: v for k_, v in x.items() if k_ != "i"} for x in gs_windows],
+                      "corrections": (gamestate.read(vdir) or {}).get("corrections") or []}
+            stats["timing"]["gameStateMsPerWindow"] = round(1000 * st["gs"] / max(1, st["gsWindows"]), 1)
+            stats["stats"]["gameStateWindows"] = len(gs_windows)
         analysis = {
             "schemaVersion": results.SCHEMA_VERSION, "videoId": vid, "status": "done", "label": ctx.params.get("label"),
-            "model": model.describe(), "params": q_, "video": {**info, "frames": n},
+            "model": {**model.describe(), "version": "volleyball_analytics"}, "stack": stack.signature(p),
+            "models": {"balon": model.describe(), "jugadores": pmodel.describe(), "estado": gs_out["model"] if gs_out else None},
+            "params": q_, "video": {**info, "frames": n},
             "calibration": {"present": bool(cal), "source": (cal or {}).get("source"), "profileId": (cal or {}).get("profileId")},
             "startedAt": ctx.job.get("startedAt"), "finishedAt": now_iso(), **stats,
         }
-        analysis["validation"] = validate_against_labels(p, vid, filled_states, msl, w, h)
         writer.finish(analysis, players.seen)
-        return {"videoId": vid, "version": model.version, "ballDetectedPct": stats["stats"]["ballDetectedPct"], "fps": stats["timing"]["fps"]}
+        if gs_out:  # (without the game-state model, a gamestate.json from before stays, with your corrections)
+            write_json(gamestate.file(vdir), gs_out)
+        return {"videoId": vid, "ballDetectedPct": stats["stats"]["ballDetectedPct"], "fps": stats["timing"]["fps"],
+                "gameStateWindows": len(gs_windows) if gs_out else 0}
     except BaseException:
         stop.set()
         writer.abort()
@@ -205,48 +278,7 @@ def _stats(states, msl, fps, st, n, filled, frames_with_players, n_players, trac
                   "gaps": gaps[:20], "gapCount": len(gaps), "jumps": jumps[:20], "jumpCount": len(jumps)},
         "timing": {"fps": round(n / max(1e-6, elapsed), 1), "seconds": round(elapsed, 1),
                    "decodeMs": round(1000 * st["decode"] / n, 2), "inferMs": round(1000 * st["infer"] / n, 2),
+                   "playersMs": round(1000 * st["players"] / n, 2),
                    "roiMs": round(1000 * st["roi"] / max(1, st["roiCalls"]), 2), "roiCalls": st["roiCalls"], "roiHits": st["roiFound"],
                    "trackMs": round(1000 * st["track"] / n, 3), "writeMs": round(1000 * st["write"] / n, 3)},
     }
-
-
-def validate_against_labels(p: Paths, vid: str, states, msl: list[int], w: int, h: int) -> dict | None:
-    """Precision / recall of the ball on the frames of this video reviewed by hand in Entrenamiento (if any)."""
-    from ..labels import read_label_file
-
-    vids = {v["id"] for v in (read_json(p.videos_index, {}) or {}).values() if v.get("libraryId") == vid}
-    if not vids:
-        return None
-    gt = [f for f in (read_json(p.frames_index, {}) or {}).values() if f["videoId"] in vids and f["status"] == "reviewed"]
-    if not gt:
-        return None
-    arr = np.array(msl)
-    tp = fp = fn = tn = 0
-    for f in gt:
-        k = int(np.argmin(np.abs(arr - f["ms"])))
-        if abs(int(arr[k]) - f["ms"]) > 50:
-            continue
-        balls = [b for b in read_label_file(p.own_labels / f"{f['id']}.txt") if b["c"] == BALL]
-        s = states[k] if k < len(states) else None
-        got = s is not None and s[5] in ("det", "roi", "interp")
-        if not balls:
-            fp += 1 if got else 0
-            tn += 0 if got else 1
-            continue
-        if not got:
-            fn += 1
-            continue
-        # Hand-reviewed frames have at most one ball; be tolerant if a frame has several boxes.
-        g = min(balls, key=lambda b: math.hypot(s[0] - (b["x"] + b["w"] / 2) * w, s[1] - (b["y"] + b["h"] / 2) * h))
-        gx, gy = (g["x"] + g["w"] / 2) * w, (g["y"] + g["h"] / 2) * h
-        tol = max(12.0, math.hypot(g["w"] * w, g["h"] * h))
-        if math.hypot(s[0] - gx, s[1] - gy) <= tol:
-            tp += 1
-        else:
-            fp += 1
-            fn += 1
-    compared = tp + fp + fn + tn
-    if not compared:
-        return None
-    return {"framesCompared": compared, "tp": tp, "fp": fp, "fn": fn, "tn": tn,
-            "precision": round(tp / (tp + fp), 3) if tp + fp else None, "recall": round(tp / (tp + fn), 3) if tp + fn else None}

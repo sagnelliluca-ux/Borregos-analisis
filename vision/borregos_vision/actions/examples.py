@@ -1,11 +1,9 @@
-"""Action examples labelled on your own Videoteca videos.
+"""Your hand-labelled validation set: actions labelled on the Videoteca videos you reserve for validation.
 
-One example = one player doing one action at one moment of a video: the box of the player, the action, the full
-frame (acciones/fotogramas/<video>_<ms>.jpg) and an enlarged crop of the player (acciones/ejemplos/<id>.jpg, with
-room above the head for sets, attacks and blocks). The crop is what the pose model reads.
-
-Videos you reserve for validation («Reservado para validación») never give pose prototypes: their examples are the
-hand-labelled validation set, the metric that counts. On those videos label every action visible in the frame.
+One label = one player doing one action at one moment of a video: the box of the player, the action, the full frame
+(acciones/fotogramas/<video>_<ms>.jpg, what the evaluation runs on) and a crop of the player (acciones/ejemplos/
+<id>.jpg, for the list). On a reserved video label every action visible in the frame you pick. This set is the metric
+that counts — not the one each model's author reports.
 """
 from __future__ import annotations
 
@@ -20,8 +18,6 @@ from ..errors import VisionError
 from ..pipeline import results
 from ..store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
-MIN_EXAMPLES = 5
-GOOD_EXAMPLES = 10
 
 
 def _index(p: Paths) -> dict:
@@ -88,6 +84,9 @@ def frame_at(videos_dir: Path, vid: str, ms: int) -> tuple[np.ndarray, int | Non
 
 
 def create(p: Paths, videos_dir: Path, vid: str, ms: int, box: list[float], action: str, track: int | None = None) -> dict:
+    if vid not in validation_videos(p):
+        raise VisionError("not_validation", "Este video no está reservado para validación.",
+                          "Activa «Reservado para validación» antes de etiquetar: tus etiquetas a mano son la medida que cuenta.")
     if action not in ACTION_CLASSES:
         raise VisionError("bad_param", "Acción desconocida.")
     if len(box) != 4 or not all(isinstance(v, (int, float)) for v in box):
@@ -107,7 +106,7 @@ def create(p: Paths, videos_dir: Path, vid: str, ms: int, box: list[float], acti
     cv2.imwrite(str(p.examples_dir / f"{eid}.jpg"), img[cy1:cy2, cx1:cx2], [cv2.IMWRITE_JPEG_QUALITY, 92])
     ex = {"id": eid, "videoId": vid, "ms": at, "frame": index, "w": w, "h": h, "box": [round(v, 5) for v in (x1, y1, x2, y2)],
           "crop": [cx1, cy1, cx2, cy2], "action": action, "track": track, "frameImage": frame_name,
-          "keypoints": None, "poseSha": None, "createdAt": now_iso(), "updatedAt": now_iso()}
+          "createdAt": now_iso(), "updatedAt": now_iso()}
     with LOCK:
         idx = _index(p)
         idx[eid] = ex
@@ -117,7 +116,7 @@ def create(p: Paths, videos_dir: Path, vid: str, ms: int, box: list[float], acti
 
 def decorate(p: Paths, ex: dict, val: set[str] | None = None) -> dict:
     val = set(validation_videos(p)) if val is None else val
-    return {**ex, "label": ACTION_LABELS[ex["action"]], "validation": ex["videoId"] in val, "hasPose": bool(ex.get("keypoints"))}
+    return {**ex, "label": ACTION_LABELS[ex["action"]], "validation": ex["videoId"] in val}
 
 
 def list_examples(p: Paths, video: str | None = None) -> list[dict]:
@@ -173,42 +172,17 @@ def prune_deleted_videos(p: Paths, videos_dir: Path | None) -> int:
     return len(gone)
 
 
-def set_keypoints(p: Paths, updates: dict[str, tuple[list | None, str]]) -> None:
-    with LOCK:
-        idx = _index(p)
-        for eid, (kp, sha) in updates.items():
-            if eid in idx:
-                idx[eid] = {**idx[eid], "keypoints": kp, "poseSha": sha}
-        _save(p, idx)
-
-
 def counts(p: Paths) -> dict:
-    """How many examples per action: prototypes (videos not reserved), with pose, and validation."""
+    """How many hand labels per action in your validation videos (labels left on videos no longer reserved don't count)."""
     val = set(validation_videos(p))
-    per = {c: {"label": ACTION_LABELS[c], "prototypes": 0, "withPose": 0, "validation": 0} for c in ACTION_CLASSES}
+    per = {c: {"label": ACTION_LABELS[c], "validation": 0} for c in ACTION_CLASSES}
     for e in _index(p).values():
-        c = per[e["action"]]
         if e["videoId"] in val:
-            c["validation"] += 1
-        else:
-            c["prototypes"] += 1
-            c["withPose"] += 1 if e.get("keypoints") else 0
-    ready = all(v["withPose"] >= MIN_EXAMPLES for v in per.values())
-    return {"perAction": per, "min": MIN_EXAMPLES, "good": GOOD_EXAMPLES, "readyForPose": ready, "validationVideos": sorted(val),
+            per[e["action"]]["validation"] += 1
+    return {"perAction": per, "validationVideos": sorted(val),
             "validationFrames": len({e["frameImage"] for e in _index(p).values() if e["videoId"] in val})}
-
-
-def prototypes(p: Paths, pose_sha: str) -> list[dict]:
-    """Examples usable as pose prototypes: not from a validation video, keypoints from this pose model."""
-    val = set(validation_videos(p))
-    return [e for e in _index(p).values() if e["videoId"] not in val and e.get("keypoints") and e.get("poseSha") == pose_sha]
 
 
 def validation_examples(p: Paths) -> list[dict]:
     val = set(validation_videos(p))
     return [e for e in _index(p).values() if e["videoId"] in val]
-
-
-def missing_pose(p: Paths, pose_sha: str) -> list[dict]:
-    """Examples not yet read by this pose model (one where it found nobody keeps keypoints [] and is not retried)."""
-    return [e for e in _index(p).values() if e.get("poseSha") != pose_sha]

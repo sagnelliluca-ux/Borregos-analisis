@@ -93,16 +93,24 @@ describe('/api/vision routes', () => {
     expect(r.data.error).toMatch(/x-vision/);
   });
 
-  it.skipIf(!process.env.VISION_PYTHON)('forwards to the Python service: status, upload, Videoteca link, errors', async () => {
+  it.skipIf(!process.env.VISION_PYTHON)('forwards to the Python service: status, multipart import, Videoteca by organisation, errors', async () => {
     const h = { cookie: c.cookie, 'x-vision': '1' };
     const st = await app.inject({ method: 'GET', url: '/api/vision/status', headers: h });
     expect(st.statusCode, st.body).toBe(200);
-    expect(st.json().classes.map((x: any) => x.key)).toEqual(['ball', 'player', 'net']);
+    expect(st.json().stack).toMatchObject({ ready: false, missing: ['balon', 'jugadores', 'cancha', 'estado', 'acciones'] });
     // Python errors keep their shape (code, message, hint).
-    const bad = await app.inject({ method: 'POST', url: '/api/vision/train', headers: { ...h, 'content-type': 'application/json' }, payload: { imgsz: 1000 } });
+    const bad = await app.inject({ method: 'POST', url: '/api/vision/stack/nada/download', headers: { ...h, 'content-type': 'application/json' }, payload: {} });
     expect(bad.statusCode).toBe(400);
-    expect(bad.json().error.message).toMatch(/múltiplo de 32/);
-    // Multipart upload streamed through.
+    expect(bad.json().error).toMatchObject({ code: 'bad_param', message: expect.stringMatching(/Modelo desconocido/) });
+    // A multipart upload is streamed through: «Importar ZIP descargado» with a file that is not the ZIP is refused clearly.
+    {
+      const fd = new FormData();
+      fd.append('file', new Blob([Buffer.from('no es un zip')], { type: 'application/octet-stream' }), 'algo.bin');
+      const req = new Request('http://x', { method: 'POST', body: fd });
+      const up = await app.inject({ method: 'POST', url: '/api/vision/stack/balon/import', headers: { ...h, 'content-type': req.headers.get('content-type')! }, payload: Buffer.from(await req.arrayBuffer()) });
+      expect(up.statusCode, up.body).toBe(400);
+      expect(up.json().error.message).toMatch(/ball_segment\.zip/);
+    }
     // A 2-second clip made with the module's own OpenCV.
     const vid = path.join(dataDir, 'clip.mp4');
     execFileSync(process.env.VISION_PYTHON!, ['-c', `import cv2,numpy as np
@@ -110,23 +118,15 @@ w=cv2.VideoWriter(${JSON.stringify(vid)},cv2.VideoWriter_fourcc(*'mp4v'),25,(320
 for i in range(50): w.write(np.full((192,320,3),(40,140,60),np.uint8))
 w.release()`]);
     {
-      const fd = new FormData();
-      fd.append('label', 'Prueba');
-      fd.append('file', new Blob([await import('node:fs').then((f) => f.readFileSync(vid))], { type: 'video/mp4' }), 'clip.mp4');
-      const req = new Request('http://x', { method: 'POST', body: fd });
-      const up = await app.inject({ method: 'POST', url: '/api/vision/videos', headers: { ...h, 'content-type': req.headers.get('content-type')! }, payload: Buffer.from(await req.arrayBuffer()) });
-      expect(up.statusCode, up.body).toBe(200);
-      expect(up.json().video.label).toBe('Prueba');
-      // A Videoteca video, linked by id (file stored as <data>/videos/<id>.bin).
+      // A Videoteca video (file stored as <data>/videos/<id>.bin).
       const org = (await pool.query('SELECT org_id FROM users LIMIT 1')).rows[0].org_id;
       const row = (await pool.query(`INSERT INTO videos (org_id, label, source, status, mime, file_name) VALUES ($1, 'Final', 'upload', 'ready', 'video/mp4', 'final.mp4') RETURNING id`, [org])).rows[0];
       mkdirSync(path.join(dataDir, 'videos'), { recursive: true });
       writeFileSync(path.join(dataDir, 'videos', `${row.id}.bin`), await import('node:fs').then((f) => f.readFileSync(vid)));
-      const link = await app.inject({ method: 'POST', url: '/api/vision/videos/from-library', headers: { ...h, 'content-type': 'application/json' }, payload: { videoId: row.id } });
-      expect(link.statusCode, link.body).toBe(200);
-      expect(link.json().video).toMatchObject({ label: 'Final', linked: true, libraryId: row.id });
-      const list = await app.inject({ method: 'GET', url: '/api/vision/videos', headers: h });
-      expect(list.json().videos).toHaveLength(2);
+      // Without the ball and player models nothing is analysed, and the answer says what to download.
+      const an = await app.inject({ method: 'POST', url: `/api/vision/library/${row.id}/analyze`, headers: { ...h, 'content-type': 'application/json' }, payload: {} });
+      expect(an.statusCode).toBe(400);
+      expect(an.json().error).toMatchObject({ code: 'no_model', hint: expect.stringMatching(/Visión → Modelos/) });
 
       // Videoteca analysis routes: the service sees the Videoteca folder; other organisations see nothing.
       const st = await app.inject({ method: 'GET', url: `/api/vision/library/analyses?ids=${row.id}`, headers: h });
@@ -139,7 +139,10 @@ w.release()`]);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/calibration`, headers: oh })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/analyses?ids=${row.id}`, headers: oh })).json().analyses).toEqual({});
       expect((await app.inject({ method: 'POST', url: '/api/vision/bench', headers: { ...oh, 'content-type': 'application/json' }, payload: { videoId: row.id } })).statusCode).toBe(404);
-      // Action examples and actions: same rule (by video).
+      // Validation labels and actions: same rule (by video). Labels only on a video reserved for validation.
+      expect((await app.inject({ method: 'PUT', url: `/api/vision/library/${row.id}/validation`, headers: { ...oh, 'content-type': 'application/json' }, payload: { reserved: true } })).statusCode).toBe(404);
+      const res = await app.inject({ method: 'PUT', url: `/api/vision/library/${row.id}/validation`, headers: { ...h, 'content-type': 'application/json' }, payload: { reserved: true } });
+      expect(res.statusCode, res.body).toBe(200);
       const ex = await app.inject({ method: 'POST', url: `/api/vision/library/${row.id}/examples`, headers: { ...h, 'content-type': 'application/json' },
         payload: { ms: 400, box: [0.2, 0.4, 0.3, 0.9], action: 'set' } });
       expect(ex.statusCode, ex.body).toBe(200);
@@ -148,7 +151,8 @@ w.release()`]);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/examples?ids=${row.id}`, headers: oh })).json().examples).toEqual([]);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/examples/${eid}/image`, headers: oh })).statusCode).toBe(404);
       expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/actions`, headers: oh })).statusCode).toBe(404);
-      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/actions`, headers: h })).json()).toMatchObject({ chain: null, reserved: false });
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/actions`, headers: h })).json()).toMatchObject({ chain: null, reserved: true });
+      expect((await app.inject({ method: 'GET', url: `/api/vision/library/${row.id}/gamestate`, headers: oh })).statusCode).toBe(404);
       // Deleting the video deletes its .vision folder too.
       expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`, 'calibration.json'))).toBe(true);
       const del = await app.inject({ method: 'DELETE', url: `/api/videos/${row.id}`, headers: { cookie: c.cookie } });
@@ -156,7 +160,7 @@ w.release()`]);
       expect(existsSync(path.join(dataDir, 'videos', `${row.id}.vision`))).toBe(false);
       // …and its action examples.
       const after = await app.inject({ method: 'GET', url: '/api/vision/actions/status', headers: h });
-      expect(after.json().counts.perAction.set.prototypes).toBe(0);
+      expect(after.json().counts.perAction.set.validation).toBe(0);
     }
     expect((await c.get('/api/vision/module')).data.state).toBe('running');
   }, 120_000);

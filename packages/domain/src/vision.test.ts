@@ -7,7 +7,7 @@ const cand = (side: 'near' | 'far' | null, scores: Partial<Record<VisionClass, n
   return { id: `c${n}`, kind: 'contacto', ms: n * 1000, frame: n * 30, track: n, trackConf: 0.9, side, contactConf: 0.9, scores, flags: [], ...extra };
 };
 const chain = (cands: VisionCandidate[], reviews: VisionChain['reviews'] = {}): VisionChain => ({
-  schemaVersion: 1, videoId: 'v', createdAt: '', engine: { mode: 'combined', detector: null, pose: null }, view: 'fondo', calibrated: true,
+  schemaVersion: 1, videoId: 'v', createdAt: '', engine: { mode: 'combined', detector: null }, view: 'fondo', calibrated: true,
   reliability: { perClass: { block: 1, defense: 0.8, serve: 1, set: 1, spike: 1 }, view: 1, viewName: 'fondo', source: 'conocido' }, flags: [],
   candidates: cands, rallies: [{ startMs: cands[0]?.ms ?? 0, endMs: cands.at(-1)?.ms ?? 0, ids: cands.map((c) => c.id) }], reviews, stats: {},
 });
@@ -118,7 +118,7 @@ describe('vision decoder: the rally rules of flow.ts decide the sequence', () =>
     expect(b.reasons.some((x) => /Motores en desacuerdo .*también permite defensa/.test(x))).toBe(true);
   });
 
-  it('a dig only VolleyballAnalytics «saw» (it has no dig class) is pending and says why', () => {
+  it('a dig the action model «saw» (it has no dig class) is pending and says why', () => {
     const base = [cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set')), cand('far', hi('spike'))];
     const dig = cand('near', hi('defense'), { digBy: [] });
     const c = chain([...base, dig]);
@@ -126,11 +126,11 @@ describe('vision decoder: the rally rules of flow.ts decide the sequence', () =>
     const d = decodeChain(c);
     expect(d.actions[4]!.skill).toBe('dig');
     expect(d.actions[4]!.status).toBe('pendiente');
-    expect(d.actions[4]!.reasons).toContain('Defensa sin cubrir: ningún motor elegido detecta defensas (VolleyballAnalytics no tiene esa clase)');
+    expect(d.actions[4]!.reasons).toContain('Defensa sin cubrir: el modelo de acciones no tiene clase de defensa («receive» es recepción): confírmala');
     // The reception (first contact after the serve) is fine with the same engine.
     expect(d.actions[1]!.skill).toBe('reception');
-    // A dig another engine confirms is not affected.
-    const ok = decodeChain(chain([...base.map((x) => ({ ...x })), { ...dig, digBy: ['VolleyVision original'] }]));
+    // A dig that an engine able to tell digs confirms is not affected.
+    const ok = decodeChain(chain([...base.map((x) => ({ ...x })), { ...dig, digBy: ['Otro motor'] }]));
     expect(ok.actions[4]!.status).toBe('auto');
   });
 
@@ -151,5 +151,21 @@ describe('vision decoder: the rally rules of flow.ts decide the sequence', () =>
     expect(decodeChain({ ...c, reviews: { [ghost.id]: { decision: 'discard', at: '' } } }).discarded.map((x) => x.candidate.id)).toContain(ghost.id);
     expect(decodeChain({ ...c, reviews: { [ghost.id]: { decision: 'set', at: '' } } }).actions.find((a) => a.id === ghost.id)!.status).toBe('corregida');
   });
+  it('the game state is the gate: contacts during «sin juego» are listed apart, its rallies keep their serve', () => {
+    const warm = cand('near', hi('spike', 0.95));          // warm-up hit before the rally
+    const serve = cand('near', hi('serve'));
+    const rec = cand('far', hi('defense'));
+    const after = cand('far', hi('spike', 0.95));          // ball hit back after the point
+    const c = chain([warm, serve, rec, after]);
+    c.rallies = [{ startMs: serve.ms - 200, endMs: rec.ms + 500, serviceMs: serve.ms - 200, flags: [], ids: [serve.id, rec.id] }];
+    c.outOfPlay = [warm.id, after.id];
+    const d = decodeChain(c);
+    expect(d.actions.map((a) => a.skill)).toEqual(['serve', 'reception']);
+    expect(d.outOfPlay.map((x) => x.id)).toEqual([warm.id, after.id]);
+    expect(d.summary.outOfPlay).toBe(2);
+    expect(d.rallies[0]!.serviceMs).toBe(serve.ms - 200);
+    // Without rallies at all, the out-of-play contacts still stay out of the sequence.
+    const d2 = decodeChain({ ...c, rallies: [] });
+    expect(d2.actions.map((a) => a.id)).toEqual([serve.id, rec.id]);
+  });
 });
-

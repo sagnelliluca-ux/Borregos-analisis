@@ -44,13 +44,14 @@ export function VideoLibraryPage() {
     return [...bySeason.entries()];
   }, [list]);
   const clipCount = (videoId: string) => clips.data?.clips.filter((c) => c.videoId === videoId).length ?? 0;
-  // Detection with the active vision model (Visión → Entrenamiento): status per video, batch analysis.
+  // Detection with the volleyball_analytics stack (Visión → Modelos): status per video, batch analysis.
   const visionReady = useVisionReady();
   const analyzable = (v: VideoInfo) => v.status === 'ready' && v.source !== 'url';
   const analyses = useLibraryAnalyses(list.filter(analyzable).map((v) => v.id), visionReady);
   const [picked, setPicked] = useState<string[]>([]);
   const [visionErr, setVisionErr] = useState<unknown>(null);
   const pickedVideos = list.filter((v) => picked.includes(v.id) && analyzable(v));
+  const blocked = analyses.data && !analyses.data.stackReady ? `Falta descargar ${analyses.data.missing.join(' y ')} en Visión → Modelos` : null;
   const del = async (v: VideoInfo) => {
     if (!confirm(`¿Eliminar el video “${v.label}”? Las acciones registradas no se borran; sus clips sí.`)) return;
     setErr(null);
@@ -72,12 +73,15 @@ export function VideoLibraryPage() {
         </>} />
       <ErrorAlert error={err ?? videos.error} />
       <VisionAlert error={visionErr} />
+      {visionReady && blocked && (
+        <div className="alert alert-info" data-testid="stack-missing">Para analizar videos: {blocked.charAt(0).toLowerCase() + blocked.slice(1)}. <Link className="link" to="/vision/models">Ir a Modelos</Link></div>
+      )}
       {visionReady && canEdit && pickedVideos.length > 0 && (
         <div className="panel batch-bar" data-testid="batch-bar">
           <span><b>{pickedVideos.length}</b> {pickedVideos.length === 1 ? 'video seleccionado' : 'videos seleccionados'}</span>
           <div className="spacer" />
           <button className="btn btn-sm btn-ghost" onClick={() => setPicked([])}>Quitar selección</button>
-          <button className="btn btn-sm btn-primary" data-testid="analyze-selected" onClick={async () => {
+          <button className="btn btn-sm btn-primary" data-testid="analyze-selected" disabled={!!blocked} title={blocked ?? undefined} onClick={async () => {
             setVisionErr(null);
             try { await analyzeMany(pickedVideos.map((v) => ({ id: v.id, label: v.label }))); setPicked([]); void analyses.refetch(); } catch (e) { setVisionErr(e); }
           }}>Analizar seleccionados</button>
@@ -124,7 +128,7 @@ export function VideoLibraryPage() {
                           <td>{v.originMs != null ? 'Automática' : v.syncPoints.length ? `${v.syncPoints.length} anclas` : <span className="badge badge-warning">Pendiente</span>}</td>
                           <td className="num">{clipCount(v.id)}</td>
                           <td><span className={`badge ${v.status === 'ready' ? 'badge-success' : v.status === 'error' ? '' : 'badge-warning'}`}>{STATUS[v.status]}</span></td>
-                          {visionReady && <td><AnalysisCell videoId={v.id} label={v.label} status={analyses.data?.analyses[v.id]} analyzable={analyzable(v)} canEdit={canEdit} onError={setVisionErr} /></td>}
+                          {visionReady && <td><AnalysisCell videoId={v.id} label={v.label} status={analyses.data?.analyses[v.id]} analyzable={analyzable(v)} canEdit={canEdit} onError={setVisionErr} blocked={blocked} /></td>}
                           <td className="right" style={{ whiteSpace: 'nowrap' }}>
                             {v.status === 'ready' && <Link className="btn btn-sm" to={`/analysis?match=${v.matchId}&video=${v.id}`}>Ver</Link>}
                             {canEdit && <RowMenu label="Más acciones" items={[

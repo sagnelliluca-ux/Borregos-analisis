@@ -4,8 +4,8 @@ import { componentsApi, isActive, type ComponentInfo } from '../../lib/vision';
 import { JobLine, useJobWatch, VisionAlert } from './common';
 
 /**
- * Optional components of the vision module (Visión → Entrenamiento → Módulo): packages installed only when a
- * feature is turned on. Installing never changes a package you already have (the service checks it before and
+ * Optional components of the vision module (Visión → Modelos → Módulo): packages installed only when a model that
+ * needs them is downloaded (transformers for «Estado de juego», dill for «Cancha»). Installing never changes a package you already have (the service checks it before and
  * after, keeps a copy of the package list and the command that undoes it).
  */
 export function ComponentsPanel({ canEdit }: { canEdit: boolean }) {

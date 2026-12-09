@@ -20,8 +20,6 @@ use std::{path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, sync::Mutex};
 
 static APP: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../vision/borregos_vision");
-/// Tobio's code (unmodified), used for the automatic court-corner proposal: same relative layout as the repository.
-static TOBIO: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../vision/third_party/tobio/app/backend");
 const REQUIREMENTS: &str = include_str!("../../../../vision/requirements.txt");
 pub const TORCH: &str = "2.9.1";
 pub const TORCHVISION: &str = "0.24.1";
@@ -129,10 +127,8 @@ impl Vision {
         }
         std::fs::create_dir_all(&pkg)?;
         walk(&APP, &pkg)?;
-        let tobio = dir.join("third_party").join("tobio").join("app").join("backend");
-        let _ = std::fs::remove_dir_all(&tobio);
-        std::fs::create_dir_all(&tobio)?;
-        walk(&TOBIO, &tobio)?;
+        // Before the volleyball_analytics stack the module carried Tobio's code; it is no longer used.
+        let _ = std::fs::remove_dir_all(dir.join("third_party").join("tobio"));
         std::fs::write(dir.join("requirements.txt"), REQUIREMENTS)
     }
 
@@ -317,7 +313,7 @@ impl Vision {
             g.child = None;
         }
         let Some(py) = self.python() else {
-            return Err(ApiError::new(409, "El módulo de visión no está instalado. Instálalo en Visión → Entrenamiento → Módulo."));
+            return Err(ApiError::new(409, "El módulo de visión no está instalado. Instálalo en Visión → Modelos → Módulo."));
         };
         if g.state == "installing" { return Err(ApiError::new(409, "El módulo de visión se está instalando.")); }
         let _ = self.write_app();
@@ -421,7 +417,6 @@ pub fn routes() -> Router<St> {
         .route("/module/install", post(module_install))
         .route("/module/start", post(module_start))
         .route("/module/stop", post(module_stop))
-        .route("/videos/from-library", post(from_library))
         .route("/{*rest}", any(forward))
 }
 
@@ -462,25 +457,6 @@ async fn module_stop(State(s): State<St>, u: User, headers: HeaderMap) -> ApiRes
     guard(&u, &Method::POST, &headers)?;
     s.vision.stop().await;
     Ok(Json(s.vision.status().await))
-}
-
-async fn from_library(State(s): State<St>, u: User, headers: HeaderMap, b: Bytes) -> ApiResult<Response> {
-    guard(&u, &Method::POST, &headers)?;
-    let v = super::body(&b)?;
-    let id = v["videoId"].as_str().unwrap_or("").to_string();
-    let label: Option<String> = {
-        let c = crate::db::lock(&s.db);
-        c.query_row("SELECT label FROM videos WHERE id=?1 AND org_id=?2", [&id, &u.org_id], |r| r.get(0)).ok()
-    };
-    let Some(label) = label else { return Err(ApiError::new(404, "Video no encontrado")) };
-    let file = s.data_dir.join("videos").join(format!("{id}.bin"));
-    if !file.exists() { return Err(ApiError::new(410, "El archivo de ese video ya no está")); }
-    let port = s.vision.ensure().await?;
-    let body = json!({ "path": file.to_string_lossy(), "label": label, "libraryId": id }).to_string();
-    let req = hyper::Request::post(format!("http://127.0.0.1:{port}/videos/link"))
-        .header(header::CONTENT_TYPE, "application/json").header("x-vision-token", &s.vision.token).body(Body::from(body)).expect("req");
-    let r = s.vision.client.request(req).await.map_err(|_| ApiError::new(503, "El módulo de visión no responde"))?;
-    Ok(relay(r))
 }
 
 /// Which of these Videoteca ids belong to the user's organisation.
@@ -524,7 +500,7 @@ async fn forward(State(s): State<St>, u: User, req: Request) -> ApiResult<Respon
     }
     let out = b.body(req.into_body()).map_err(|_| ApiError::new(400, "Solicitud no válida"))?;
     let r = s.vision.client.request(out).await
-        .map_err(|_| ApiError::new(503, "El módulo de visión no responde. Reinícialo en Visión → Entrenamiento → Módulo."))?;
+        .map_err(|_| ApiError::new(503, "El módulo de visión no responde. Reinícialo en Visión → Modelos → Módulo."))?;
     Ok(relay(r))
 }
 
@@ -560,16 +536,19 @@ mod tests {
 
     #[test]
     fn embedded_service_code_is_complete() {
-        for f in ["__init__.py", "__main__.py", "app.py", "train.py", "train_worker.py", "jobs.py", "frames.py", "labels.py", "dataset.py", "roboflow.py", "models.py", "prelabel.py", "store.py", "gpu.py", "errors.py"] {
+        for f in ["__init__.py", "__main__.py", "app.py", "jobs.py", "stack.py", "store.py", "gpu.py", "errors.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
         assert!(REQUIREMENTS.contains("ultralytics==") && REQUIREMENTS.contains("lap"));
         for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py",
-                  "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py", "actions/split.py",
-                  "actions/contacts.py", "actions/pose.py", "actions/detector.py", "actions/chain.py", "actions/validation.py",
-                  "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py"] {
+                  "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py",
+                  "actions/contacts.py", "actions/detector.py", "actions/chain.py", "actions/validation.py",
+                  "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py", "gamestate/segments.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
-        assert!(TOBIO.get_file("services/court_estimator.py").is_some());
+        // The code of the models before the stack is gone (they live, untouched, in the backup of the data folder).
+        for f in ["train.py", "frames.py", "dataset.py", "roboflow.py", "models.py", "prelabel.py", "actions/pose.py", "actions/split.py"] {
+            assert!(APP.get_file(f).is_none(), "{f} should not be embedded any more");
+        }
     }
 }

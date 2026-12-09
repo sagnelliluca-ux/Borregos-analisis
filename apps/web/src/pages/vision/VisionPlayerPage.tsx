@@ -6,9 +6,10 @@ import { PageHeader } from '../../components/ui';
 import { VideoPlayer, type PlayerHandle } from '../../components/video/VideoPlayer';
 import { VisionAlert } from '../../components/vision/common';
 import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsSide';
+import { GameStateBar } from '../../components/vision/GameStateBar';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
-import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame } from '../../lib/vision';
+import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame, type GameState } from '../../lib/vision';
 
 /** A decoded action drawn on the video around its moment. */
 interface Mark { ms: number; box: [number, number, number, number] | null; ball: [number, number] | null; label: string; status: string }
@@ -47,7 +48,7 @@ export function VisionPlayerPage() {
     return decodeChain(ch).actions.map((x) => ({ ms: x.ms, box: x.candidate.box ?? null, ball: x.candidate.ball ?? null, label: VISION_SKILL_LABEL[x.skill], status: x.status }));
   }, [actQ.data?.chain]);
   const a = an.data?.analysis ?? null;
-  // ?t=12345 (e.g. from an example in Entrenamiento → Acciones): open at that moment.
+  // ?t=12345 (e.g. from a validation label in Visión → Modelos → Validación): open at that moment.
   const startAt = Number(search.get('t') ?? '');
   useEffect(() => {
     if (!Number.isFinite(startAt) || startAt <= 0) return;
@@ -72,7 +73,7 @@ export function VisionPlayerPage() {
         subtitle={video ? `${video.homeName ?? ''}${video.awayName ? ` vs ${video.awayName}` : ''}` : undefined}
         actions={canEdit && st && (st.state === 'stale' || st.state === 'none' || st.state === 'error') ? (
           <button className="btn btn-primary" disabled={busy} onClick={() => act(() => libraryApi.analyze(id, video?.label ?? 'video'))} data-testid="reanalyze-page">
-            {st.state === 'stale' ? `Reanalizar con ${st.activeVersion}` : 'Analizar'}
+            {st.state === 'stale' ? 'Reanalizar' : 'Analizar'}
           </button>
         ) : undefined} />
       <VisionAlert error={err ?? an.error} />
@@ -80,9 +81,13 @@ export function VisionPlayerPage() {
         <div className="vp-main">
           <div className="vp-stage">
             <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} />
-            {a && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
+            {a && video && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
               marks={marks} pick={picking} onPick={(pp) => { setPicking(false); setPicked(pp); }} />}
           </div>
+          {a && <GameStateBar videoId={id} gs={an.data?.gameState ?? null} durationMs={a.video.durationMs ?? 0} canEdit={canEdit}
+            currentMs={() => player.current?.currentMs() ?? 0} seek={seek} onError={setErr}
+            onChanged={(gs: GameState) => qc.setQueryData(['vision-analysis', id], (d: typeof an.data) => (d ? { ...d, gameState: gs } : d))}
+            missingHint={st?.gameState === false ? 'Sin estado de juego (saque / juego / sin juego): descarga «Estado de juego» en Visión → Modelos y reanaliza el video.' : null} />}
           {st && (st.state === 'running' || st.state === 'queued') && (
             <div className="alert alert-info" data-testid="vp-running">{st.state === 'queued' ? 'En cola para analizar…' : `Analizando… ${Math.round((st.progress?.pct ?? 0) * 100)} % · ${st.progress?.message ?? ''}`}</div>
           )}
@@ -98,7 +103,7 @@ export function VisionPlayerPage() {
                 onRun={(o) => act(() => libraryApi.analyze(id, video?.label ?? 'video', o))} />}
               {!a ? <div className="faint">{st?.state === 'error' ? st.error?.message : 'Este video todavía no tiene detecciones.'}</div> : (
                 <dl>
-                  <div><dt>Modelo</dt><dd data-testid="vp-version">{a.model.version}{st?.state === 'stale' && <span className="faint"> (activa: {st.activeVersion})</span>} · {a.model.imgsz} px · {a.model.half ? 'FP16' : 'FP32'} · {a.model.device === 'cpu' ? 'CPU' : 'GPU'}</dd></div>
+                  <div><dt>Modelos</dt><dd data-testid="vp-version">{a.stack ? 'volleyball_analytics' : `${a.model.version} (anterior al cambio)`}{st?.state === 'stale' && <span className="faint"> (los modelos cambiaron: reanaliza)</span>} · balón {a.model.imgsz} px · {a.model.half ? 'FP16' : 'FP32'} · {a.model.device === 'cpu' ? 'CPU' : 'GPU'}</dd></div>
                   <div><dt>Analizado</dt><dd>{new Date(a.finishedAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} · {a.video.frames} fotogramas · {a.timing.fps} fps</dd></div>
                 </dl>
               )}
@@ -129,12 +134,7 @@ export function VisionPlayerPage() {
                   <div><dt>Recuperado con recorte (ROI)</dt><dd className="num">{a.stats.ballRoiPct} % · {a.timing.roiHits} de {a.timing.roiCalls} búsquedas</dd></div>
                   <div><dt>Con interpolación</dt><dd className="num">{a.stats.ballWithInterpolationPct} %</dd></div>
                 </dl>
-                {a.validation ? (
-                  <div className="vp-validation" data-testid="vp-validation">
-                    Contra tus <b>{a.validation.framesCompared}</b> fotogramas revisados: precisión <b className="num">{a.validation.precision ?? '—'}</b>, recall <b className="num">{a.validation.recall ?? '—'}</b>
-                    <span className="faint"> ({a.validation.tp} aciertos, {a.validation.fp} falsos, {a.validation.fn} perdidos)</span>
-                  </div>
-                ) : <div className="faint vp-note">«Detectado» no es precisión: un falso positivo también cuenta. Si revisas en Entrenamiento fotogramas de este video, aquí aparecerán precisión y recall.</div>}
+                <div className="faint vp-note">«Detectado» no es precisión: un falso positivo también cuenta. Revisa «Dónde falla» y la trayectoria sobre el video.</div>
               </div>
             </section>
             <section className="panel">
@@ -142,7 +142,11 @@ export function VisionPlayerPage() {
               <div className="panel-body vp-facts"><dl>
                 <div><dt>Por fotograma</dt><dd className="num">{a.stats.avgPlayers} en promedio</dd></div>
                 <div><dt>Seguimientos distintos</dt><dd className="num">{a.stats.tracks}</dd></div>
-              </dl></div>
+                {a.stats.offCourtDropped != null && a.calibration.present && <div><dt>Fuera de la cancha</dt><dd className="num" data-testid="vp-offcourt">{a.stats.offCourtDropped} detecciones descartadas</dd></div>}
+              </dl>
+              <div className="faint vp-note">{a.calibration.present
+                ? 'Solo se siguen las personas con los pies sobre la cancha (más 1,5 m a los lados y 3 m detrás de las líneas): árbitros, banca y público quedan fuera.'
+                : 'Sin calibración se siguen todas las personas, también árbitros, banca y público. Calibra la cancha y reanaliza.'}</div></div>
             </section>
             <section className="panel" data-testid="vp-gaps">
               <div className="panel-head"><h2>Dónde falla</h2></div>
@@ -170,7 +174,7 @@ export function VisionPlayerPage() {
 
 function AnalysisOptionsForm({ used, busy, onRun }: { used?: Record<string, unknown>; busy: boolean; onRun: (o: AnalysisOptions) => void }) {
   const num = (k: string, d: number) => (typeof used?.[k] === 'number' ? (used[k] as number) : d);
-  const [o, setO] = useState<AnalysisOptions>({ conf: num('conf', 0.1), ballStartConf: num('ballStartConf', 0.35), playerConf: num('playerConf', 0.25), roi: used?.roi !== false, roiSize: num('roiSize', 384), imgsz: (used?.imgsz as number | null) ?? null });
+  const [o, setO] = useState<AnalysisOptions>({ conf: num('conf', 0.1), ballStartConf: num('ballStartConf', 0.35), playerConf: num('playerConf', 0.25), roi: used?.roi !== false, roiSize: num('roiSize', 384), imgsz: (used?.imgsz as number | null) ?? null, gameState: used?.gameState !== false });
   const f = (k: keyof AnalysisOptions, v: string) => setO({ ...o, [k]: v === '' ? null : Number(v) });
   return (
     <details className="vp-options" data-testid="vp-options">
@@ -183,7 +187,8 @@ function AnalysisOptionsForm({ used, busy, onRun }: { used?: Record<string, unkn
         <label className="field"><span>Recorte del balón (px)</span><input className="input input-sm" type="number" step={32} min={160} max={1024} value={o.roiSize ?? ''} onChange={(e) => f('roiSize', e.target.value)} /></label>
       </div>
       <label className="check"><input type="checkbox" checked={o.roi !== false} onChange={(e) => setO({ ...o, roi: e.target.checked })} /> Buscar el balón en un recorte cuando se pierde</label>
-      <div className="faint vp-note">Si tu modelo tiene pocas épocas puede dar puntuaciones bajas y no detectar nada: baja los umbrales. Valores muy bajos traen más falsos positivos.</div>
+      <label className="check"><input type="checkbox" checked={o.gameState !== false} onChange={(e) => setO({ ...o, gameState: e.target.checked })} /> Estado de juego (si el modelo está descargado)</label>
+      <div className="faint vp-note">Umbrales más bajos encuentran más, pero traen más falsos positivos.</div>
       <button className="btn btn-sm btn-tinted" disabled={busy} onClick={() => onRun(o)} data-testid="opt-run">Analizar con estas opciones</button>
     </details>
   );
@@ -220,7 +225,7 @@ function CalibrationPanel({ videoId, cal, editing, onEditing, cams, canEdit, cur
             <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => run(async () => { await libraryApi.saveCalibration(videoId, editing); onSaved(); })} data-testid="cal-save">Guardar</button>
             <button className="btn btn-sm btn-ghost" onClick={() => onEditing(null)}>Cancelar</button>
           </div>
-          <div className="faint vp-note">La propuesta automática usa el modelo de cancha de Tobio (funciona con la cámara detrás de una línea de fondo); revísala siempre. La calibración se aplica al próximo análisis.</div>
+          <div className="faint vp-note">La propuesta automática usa el modelo de cancha de volleyball_analytics (descárgalo en Visión → Modelos); pone las 4 esquinas, no la red. Revísala siempre: la calibración se aplica al próximo análisis.</div>
         </>}
       </div>
     </section>
@@ -356,10 +361,18 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks
     return () => { alive = false; if (handle && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(handle); cancelAnimationFrame(raf); v.removeEventListener('seeked', redraw); v.removeEventListener('loadedmetadata', redraw); ro.disconnect(); };
   }, [player, draw, geometry]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { draw(player.current?.currentMs() ?? 0); }, [layers, cal, marks, pick, draw, player]);
+  // A pointer position in the canvas's own CSS pixels. The app is zoomed (larger type): the bounding box is in screen
+  // pixels and clientWidth in CSS pixels, so the two must not be mixed.
+  const local = (e: { clientX: number; clientY: number }): [number, number] => {
+    const c = canvas.current!;
+    const r = c.getBoundingClientRect();
+    return [(e.clientX - r.left) * (c.clientWidth / (r.width || 1)), (e.clientY - r.top) * (c.clientHeight / (r.height || 1))];
+  };
   const pickAt = (e: React.MouseEvent) => {
     if (!pick) return;
-    const r = canvas.current!.getBoundingClientRect();
-    const x = (e.clientX - r.left - rect.dx) / rect.w, y = (e.clientY - r.top - rect.dy) / rect.h;
+    const [px, py] = local(e);
+    const gm = geometry() ?? rect;
+    const x = (px - gm.dx) / gm.w, y = (py - gm.dy) / gm.h;
     const ms = player.current?.currentMs() ?? 0;
     const f = frameAt(ms);
     // The smallest detected box under the click (players overlap at the net).
@@ -371,8 +384,9 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks
   const pts: [number, number][] = editing ? [...editing.corners, ...(editing.net ?? [])] : [];
   const move = (e: React.PointerEvent) => {
     if (drag.current == null || !editing) return;
-    const r = canvas.current!.getBoundingClientRect();
-    const x = Math.min(1.1, Math.max(-0.1, (e.clientX - r.left - rect.dx) / rect.w)), y = Math.min(1.1, Math.max(-0.1, (e.clientY - r.top - rect.dy) / rect.h));
+    const [px, py] = local(e);
+    const gm = geometry() ?? rect;
+    const x = Math.min(1.1, Math.max(-0.1, (px - gm.dx) / gm.w)), y = Math.min(1.1, Math.max(-0.1, (py - gm.dy) / gm.h));
     const i = drag.current;
     const corners = editing.corners.map((p, k) => (k === i ? [x, y] : p)) as [number, number][];
     const net = (editing.net?.length === 2 ? editing.net : DEFAULT_CAL.net).map((p, k) => (k === i - 4 ? [x, y] : p)) as [number, number][];

@@ -44,3 +44,28 @@ def wait_job(client, jid, timeout=600):
             return j
         time.sleep(0.3)
     raise AssertionError(f"job {jid} did not finish")
+
+
+CORNERS = [[0.2, 0.3], [0.8, 0.3], [0.95, 0.95], [0.05, 0.95]]
+
+
+def fake_stack(p, keys=("balon", "jugadores"), tiny: bool = False):
+    """Puts models of the stack in place without downloading. tiny=False: placeholder files (the tests patch the
+    loading); tiny=True: real, untrained Ultralytics models with the stack's classes (slow-ish, for real inference)."""
+    from borregos_vision import stack
+
+    for key in keys:
+        d = stack.folder(p, key)
+        d.mkdir(parents=True, exist_ok=True)
+        if tiny and key in ("balon", "jugadores", "acciones", "cancha"):
+            from ultralytics import YOLO
+            yaml = {"balon": "yolov8n-seg.yaml", "jugadores": "yolo11n-pose.yaml", "acciones": "yolov8n.yaml", "cancha": "yolov8n-seg.yaml"}[key]
+            m = YOLO(yaml)
+            names = {"balon": {0: "ball"}, "jugadores": {0: "person"}, "cancha": {0: "Court"},
+                     "acciones": dict(enumerate(stack.ACTION_NAMES))}[key]
+            m.model.names = {**{i: str(i) for i in range(len(m.model.names))}, **names}
+            m.save(str(d / stack.files(key)[0]))
+        else:
+            for f in stack.files(key):
+                (d / f).write_bytes(f"{key}:{f}".encode())
+        stack.update_record(p, key, {"sha256": stack.sha256(stack.path(p, key)), "how": "prueba"})

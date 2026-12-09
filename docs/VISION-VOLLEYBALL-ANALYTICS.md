@@ -1,5 +1,7 @@
 # Visión → VolleyballAnalytics como motor de acciones (fase 1)
 
+> **Histórico.** Describe una fase anterior al cambio al stack de volleyball_analytics (diciembre de 2026). Tobio, la familia «Detección», VolleyVision, los prototipos de pose y el entrenamiento dentro de la app ya no existen; lo vigente está en [`VISION.md`](VISION.md).
+
 Origen: [VOLLEYBALL-ANALYTICS-AUDIT.md](VOLLEYBALL-ANALYTICS-AUDIT.md), la auditoría de la fase 0.
 
 Lo que tú decidiste para esta fase:

@@ -1,11 +1,12 @@
 """<video>.vision/chain.json — the action candidates of a video and your reviews of them (schema 1).
 
-    schemaVersion, videoId, createdAt, engine {mode, detector, pose}, analysis {modelVersion, finishedAt},
+    schemaVersion, videoId, createdAt, engine {mode, detector, detectors, digCovered, gameState}, analysis {modelVersion, finishedAt},
     view (fondo / lateral / desconocida), reliability {perClass, view, source}, params, stats,
-    candidates [{id, kind (contacto / detector / sin-jugador), ms, frame, ball, contactConf, track, trackConf, box,
-                 runnerUp, side, det {action: score}, pose {probs, similarity, frames}, raw {action: score},
-                 scores {action: score after reliability}, flags [...]}],
-    rallies [{startMs, endMs, ids}],
+    candidates [{id, kind (contacto / detector / sin-jugador / sin-contacto), ms, frame, ball, contactConf, track, trackConf,
+                 box, runnerUp, side, det {action: score}, dets {engine: {action: score}}, raw {action: score},
+                 scores {action: score after reliability}, opinions, digBy, flags [...]}],
+    rallies [{startMs, endMs, serviceMs, flags, ids}]   (from the game state when the analysis has it)
+    outOfPlay [candidateId]   contacts during «sin juego»: shown, never part of a rally
     reviews {candidateId: {decision: confirm | discard | <action>, at}}
 
 Nothing here is written to a match: the app decodes the chain with the rally rules of the domain package

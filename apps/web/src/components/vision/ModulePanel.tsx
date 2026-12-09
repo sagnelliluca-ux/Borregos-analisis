@@ -1,18 +1,15 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { visionApi, type ModuleStatus, type ServiceStatus } from '../../lib/vision';
-import { JobLine, Progress, useJobWatch, VisionAlert } from './common';
-import { BenchPanel } from './BenchPanel';
+import { Progress, VisionAlert } from './common';
 import { ComponentsPanel } from './ComponentsPanel';
 
 const STEP_ICON = { pending: '○', running: '◐', done: '✓', error: '✕' } as const;
 
-/** Install, start and inspect the vision module; download Tobio's base weights. */
+/** Install, start and inspect the vision module, and its optional components. */
 export function ModulePanel({ module: m, status, canEdit, onChanged }: { module: ModuleStatus | null; status: ServiceStatus | null; canEdit: boolean; onChanged: () => void }) {
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [dlJob, setDlJob] = useState<string | null>(null);
-  const dl = useJobWatch(dlJob, [['vision-status']]);
   const installedOrRunning = !!m?.available;
   const gpu = useQuery({ queryKey: ['vision-gpu'], queryFn: visionApi.gpu, enabled: !!m && !installedOrRunning });
   const act = async (fn: () => Promise<unknown>) => {
@@ -34,12 +31,13 @@ export function ModulePanel({ module: m, status, canEdit, onChanged }: { module:
         <div className="panel-body stack">
           {!m.available && m.state !== 'installing' && (
             <>
-              <p>El entrenamiento usa Python con PyTorch y Ultralytics YOLO11. La app los instala en su propia carpeta,
-                sin tocar nada más del equipo. Son unos <b>3 GB</b> que se descargan una sola vez.</p>
+              <p>El análisis de video usa Python con PyTorch y Ultralytics, que corren los modelos de volleyball_analytics. La app los
+                instala en su propia carpeta, sin tocar nada más del equipo. Son unos <b>3 GB</b> que se descargan una sola vez; los modelos
+                se descargan después, en la pestaña Modelos.</p>
               <div className="vision-gpu-probe" data-testid="gpu-probe">
                 {gpu.isLoading ? 'Buscando la tarjeta gráfica…' : gpu.data?.gpu
                   ? <>Tarjeta detectada: <b>{gpu.data.gpu}</b> (controlador {gpu.data.driver}). Se instalará <b>{gpu.data.torch.label}</b>.</>
-                  : <>No se detectó una GPU NVIDIA: se instalará PyTorch para CPU. Entrenar en CPU funciona, pero es muy lento. Si tienes una NVIDIA, actualiza su controlador y vuelve a abrir esta pestaña.</>}
+                  : <>No se detectó una GPU NVIDIA: se instalará PyTorch para CPU. Analizar en CPU funciona, pero es muy lento. Si tienes una NVIDIA, actualiza su controlador y vuelve a abrir esta pestaña.</>}
               </div>
               {canEdit && <div className="row-wrap">
                 <button className="btn btn-primary" disabled={busy} onClick={() => act(() => visionApi.install())} data-testid="install-module">Instalar módulo de visión</button>
@@ -64,7 +62,7 @@ export function ModulePanel({ module: m, status, canEdit, onChanged }: { module:
           {canEdit && installedOrRunning && (
             <div className="row-wrap">
               <button className="btn btn-sm" disabled={busy} onClick={() => act(async () => { await visionApi.stop(); await visionApi.start(); })}>Reiniciar el módulo</button>
-              {!m.external && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => confirm('¿Reinstalar el módulo? Tus fotogramas, datasets y modelos no se borran.') && act(() => visionApi.install())}>Reinstalar</button>}
+              {!m.external && <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => confirm('¿Reinstalar el módulo? Tus modelos, análisis y etiquetas no se borran.') && act(() => visionApi.install())}>Reinstalar</button>}
             </div>
           )}
           {m.log && m.state !== 'running' && (
@@ -75,34 +73,6 @@ export function ModulePanel({ module: m, status, canEdit, onChanged }: { module:
 
       {status && <ComponentsPanel canEdit={canEdit} />}
 
-      {status && <BenchPanel canEdit={canEdit} hasModel={!!status.active} />}
-
-      {status && (
-        <section className="panel">
-          <div className="panel-head"><h2>Modelos base (Tobio)</h2></div>
-          <div className="panel-body stack">
-            <p className="dim">Sirven para pre-etiquetar los primeros fotogramas antes de tener un modelo propio. Se descargan
-              del repositorio de Tobio y se comprueba su huella SHA-256.</p>
-            <table className="table table-compact">
-              <tbody>
-                {status.base.map((b) => (
-                  <tr key={b.key}><td>{b.label}</td><td className="num">{b.mb} MB</td>
-                    <td>{b.present ? <span className="badge badge-success">Descargado</span> : <span className="badge">No descargado</span>}</td></tr>
-                ))}
-              </tbody>
-            </table>
-            <JobLine job={dl} />
-            {canEdit && (
-              <div className="row-wrap">
-                <button className="btn btn-sm btn-tinted" disabled={!!dl && dl.status === 'running'} data-testid="download-base"
-                  onClick={() => act(async () => setDlJob((await visionApi.downloadBase(['ball', 'player'])).job.id))}>Descargar balón y jugadores (21 MB)</button>
-                <button className="btn btn-sm btn-ghost" disabled={!!dl && dl.status === 'running'}
-                  onClick={() => act(async () => setDlJob((await visionApi.downloadBase(status.base.map((b) => b.key))).job.id))}>Descargar todos (85 MB)</button>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

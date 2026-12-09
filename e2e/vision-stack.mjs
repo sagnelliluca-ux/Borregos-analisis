@@ -1,0 +1,224 @@
+// The volleyball_analytics stack, end to end in the browser:
+// Visión → Modelos (cards, licences, a model missing and a bad ZIP refused) → Videoteca batch analysis → player with
+// detections, game-state bar and a correction → actions (game state as the gate) → a validation label → «Evaluar en
+// mis videos» → Medir rendimiento → deleting the video deletes its results → phone widths.
+// Usage: node e2e/vision-stack.mjs [baseUrl] [screenshotDir]
+// The server's vision data folder must already hold the stack models except «cancha» (models/stack/<key>/; the
+// regression runner links them there) — this test never downloads ~460 MB. VIDEO=<file> analyses that video
+// (a cut of a real match makes the detections meaningful); otherwise a generated one is used.
+import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const BASE = process.argv[2] ?? 'http://localhost:4000';
+const SHOTS = process.argv[3];
+const stamp = Date.now();
+const errors = [];
+const step = (s) => console.log('✓', s);
+const fail = (m) => { throw new Error(m); };
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bp-e2e-stack-'));
+let sample = process.env.VIDEO;
+if (!sample) {
+  sample = path.join(tmp, 'partido.mp4');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=6',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', sample]);
+}
+const notZip = path.join(tmp, 'court_segment.zip');
+fs.writeFileSync(notZip, 'esto no es un zip');
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1500, height: 960 } });
+const page = await ctx.newPage();
+page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error' && !/status of (400|401|404|409)|WebSocket/.test(m.text())) errors.push(`console: ${m.text()}`); });
+page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Gimnasio, detrás del fondo' : undefined));
+const shot = async (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
+const until = async (fn, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return; await page.waitForTimeout(500); } fail(`timeout: ${what}`); };
+const api = (m, u, b) => page.evaluate(async ([m, u, b]) => {
+  const r = await fetch(u, { method: m, headers: { 'content-type': 'application/json', 'x-vision': '1' }, body: b ? JSON.stringify(b) : undefined });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(`${m} ${u} ${r.status} ${JSON.stringify(j)}`);
+  return j;
+}, [m, u, b]);
+const seekTo = (ms) => page.evaluate((ms) => { const v = document.querySelector('[data-testid="video"]'); v.pause(); v.currentTime = ms / 1000; }, ms);
+
+try {
+  await page.goto(BASE);
+  await page.evaluate(async (stamp) => {
+    const post = async (u, b) => { const r = await fetch('/api' + u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); const j = await r.json(); if (!r.ok) throw new Error(u + JSON.stringify(j)); return j; };
+    await post('/auth/register', { organizationName: 'Borregos Visión', displayName: 'Analista', email: `stack-${stamp}@club.test`, password: 'a-very-safe-password' });
+    const season = (await post('/seasons', { name: '2026/27', startsOn: '2026-08-01', endsOn: '2027-06-30' })).season.id;
+    const home = (await post('/teams', { name: 'Borregos Monterrey', shortName: 'BOR', isOwnTeam: true, color: '#0f47c9' })).team.id;
+    const away = (await post('/teams', { name: 'Halcones', shortName: 'HAL', color: '#d0632b' })).team.id;
+    await post('/matches', { seasonId: season, homeTeamId: home, awayTeamId: away, scheduledAt: new Date().toISOString(), competition: 'Liga' });
+  }, stamp);
+  await api('POST', '/api/vision/module/start', {});
+
+  // ── Visión → Modelos ──
+  await page.goto(BASE + '/vision/training');  // the old address still lands here
+  await page.waitForURL(/\/vision\/models/);
+  await page.getByTestId('stack-panel').waitFor({ timeout: 60_000 });
+  for (const k of ['balon', 'jugadores', 'cancha', 'estado', 'acciones']) await page.getByTestId(`stack-${k}`).waitFor();
+  await page.getByTestId('stack-ready').getByText('Listo para analizar').waitFor();
+  await page.getByTestId('stack-balon').getByText('Descargado').waitFor();
+  await page.getByTestId('stack-balon').getByText(/GPL-2.0/).first().waitFor();
+  await page.getByTestId('stack-estado').getByText(/CC BY-NC 4.0/).first().waitFor();
+  await page.getByTestId('stack-acciones').getByText(/no cuenta/).waitFor();
+  await page.getByTestId('stack-cancha').getByText('Sin descargar').waitFor();
+  if (await page.getByRole('link', { name: 'Entrenamiento' }).count()) fail('the old «Entrenamiento» entry is still in the navigation');
+  await page.getByRole('link', { name: 'Modelos' }).first().waitFor();
+  step('Visión → Modelos: 5 cards with source, licence (GPL-2.0, CC BY-NC 4.0) and author numbers marked «no cuenta»; «Cancha» missing');
+  await shot('s01-models');
+  // A file that is not the court ZIP is refused, clearly, and nothing is installed.
+  await page.getByTestId('stack-cancha').locator('input[type=file]').setInputFiles(notZip);
+  await page.getByRole('alert').getByText(/no es un ZIP válido/).waitFor({ timeout: 60_000 });
+  await page.getByTestId('stack-cancha').getByText('Sin descargar').waitFor();
+  step('«Importar ZIP descargado» with a file that is not the ZIP: refused with the reason, the model stays missing');
+
+  // ── Two videos in the Videoteca, analysed in a batch ──
+  await page.goto(BASE + '/videos');
+  for (const label of ['Cámara fondo', 'Cámara fondo (2.º set)']) {
+    await page.getByRole('button', { name: 'Añadir video' }).click();
+    await page.getByLabel('Nombre de la fuente').fill(label);
+    await page.getByTestId('video-file').setInputFiles(sample);
+    await page.getByRole('button', { name: 'Subir', exact: true }).click();
+    await page.getByTestId('video-row').filter({ hasText: label }).filter({ hasText: 'Listo' }).waitFor({ timeout: 120_000 });
+  }
+  const rows = page.getByTestId('video-row');
+  await until(async () => (await page.getByTestId('analysis-cell').filter({ hasText: 'Sin analizar' }).count()) === 2, 30_000, 'status «Sin analizar»');
+  if (await page.getByTestId('stack-missing').count()) fail('«faltan modelos» shown although balón and jugadores are there');
+  await rows.nth(0).getByRole('checkbox').check();
+  await rows.nth(1).getByRole('checkbox').check();
+  await page.getByTestId('analyze-selected').click();
+  await until(async () => (await page.locator('[data-testid="analysis-cell"][data-state="running"], [data-testid="analysis-cell"][data-state="queued"]').count()) >= 1, 30_000, 'queued / running');
+  await shot('s02-analyzing');
+  await until(async () => (await page.locator('[data-testid="analysis-cell"][data-state="done"]').count()) === 2, 1_200_000, 'both analysed');
+  step('Videoteca: two videos analysed one after the other with the stack («Analizado»)');
+
+  // ── Player: detections, game state, correction ──
+  await rows.filter({ hasText: 'Cámara fondo (2.º set)' }).getByTestId('open-vision').click();
+  const vid = page.url().split('/videos/')[1].split('/')[0];
+  await page.getByTestId('vp-state').getByText('Al día').waitFor();
+  await page.getByTestId('vp-version').getByText(/volleyball_analytics/).waitFor();
+  await page.getByTestId('vp-ball').getByText(/% de los fotogramas/).waitFor();
+  await page.getByTestId('gs-bar').waitFor();
+  const segs = await page.getByTestId('gs-seg').count();
+  if (segs < 1) fail('no game-state segments');
+  const before = (await api('GET', `/api/vision/library/${vid}/analysis`)).gameState;
+  step(`game state under the video: ${before.windows.length} windows of 1 s → ${segs} segments (${['service', 'play', 'no-play'].map((k) => `${k} ${before.share[k]} %`).join(', ')}), ${before.rallies.length} rallies`);
+  await shot('s03-player');
+  // Correct the first second: whatever the model said, it was «sin juego».
+  await seekTo(300);
+  await page.waitForTimeout(600);
+  const firstState = before.windows[0].state;
+  const target = firstState === 'no-play' ? 'play' : 'no-play';
+  await page.getByTestId(`gs-now-${target}`).click();
+  await until(async () => (await page.locator('.gsbar-seg.by-you').count()) >= 1, 15_000, 'corrected segment drawn');
+  const after = (await api('GET', `/api/vision/library/${vid}/gamestate`)).gameState;
+  if (after.corrections.length !== 1 || after.corrections[0].state !== target || after.segments[0].state !== target) fail(`correction not applied: ${JSON.stringify(after.corrections)}`);
+  step(`game-state correction: the first second (${firstState}) set to «${target}», kept for retraining and drawn as yours`);
+  await page.locator('.gsbar-seg.by-you').first().click();
+  await page.getByTestId('gs-undo').click();
+  await until(async () => (await page.locator('.gsbar-seg.by-you').count()) === 0, 15_000, 'correction removed');
+  step('«Quitar mi corrección» gives the model\'s answer back');
+
+  // Calibration by dragging, saved as a camera.
+  await page.getByTestId('calibrate').click();
+  const h0 = await page.getByTestId('vp-handle-0').boundingBox();
+  await page.mouse.move(h0.x + h0.width / 2, h0.y + h0.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h0.x + 30, h0.y + 10, { steps: 5 });
+  await page.mouse.up();
+  await page.getByTestId('cal-auto').click();  // no court model: a clear error, the manual corners stay
+  await page.getByRole('alert').getByText(/Falta descargar el modelo «Cancha»/).waitFor();
+  await page.getByTestId('cal-save').click();
+  await page.getByTestId('vp-calibration').getByText(/Calibrada a mano/).waitFor();
+  await page.getByRole('button', { name: 'Guardar como cámara' }).click();
+  await page.getByTestId('vp-calibration').locator('b', { hasText: 'Gimnasio, detrás del fondo' }).waitFor();
+  step('calibration: «Proponer automáticamente» says the court model is missing; corners dragged by hand, saved as a camera');
+
+  // ── Actions with the game state as the gate ──
+  const side = page.getByTestId('vp-actions');
+  await side.getByTestId('engine-pick').getByLabel('Combinado').check();
+  await side.getByTestId('detect-actions').click();
+  await side.getByTestId('chain-engine').waitFor({ timeout: 900_000 });
+  await side.getByTestId('chain-engine').getByText(/rallies del estado de juego/).waitFor();
+  const ch = (await api('GET', `/api/vision/library/${vid}/actions`)).chain;
+  if (!ch.engine.gameState || ch.engine.detector.key !== 'acciones') fail(`chain engine: ${JSON.stringify(ch.engine)}`);
+  await side.getByTestId('chain-notes').getByText(/no tiene clase de defensa/).waitFor();
+  await side.getByTestId('chain-notes').getByText(/Sin validar en tus videos/).waitFor();
+  step(`actions (combined): ${ch.stats.candidates} candidates, ${ch.stats.contacts} contacts, ${ch.stats.outOfPlay} out of play, ${ch.rallies.length} rallies from the game state; notes say «sin defensa» and «×0,8 sin validar»`);
+  await shot('s04-actions');
+
+  // ── A validation label: reserve the video, tap a detected player ──
+  await side.getByTestId('examples-box').getByText(/Reserva uno o dos videos/).waitFor();
+  await side.getByRole('switch', { name: 'Reservado para validación' }).click();
+  await side.getByTestId('add-example').waitFor();
+  const all = (await api('GET', `/api/vision/library/${vid}/frames?start=0&end=60000`)).frames.filter((f) => f.p.length);
+  if (!all.length) fail('no frame with players to label');
+  const fr = all[Math.floor(all.length / 2)];
+  const p0 = fr.p.sort((a, b) => (b[4] - b[2]) - (a[4] - a[2]))[0];
+  await seekTo(fr.ms);
+  await page.waitForTimeout(700);
+  await side.getByTestId('add-example').click();
+  const g = await page.getByTestId('vp-canvas').evaluate((c) => {
+    const v = document.querySelector('[data-testid="video"]'); const r = c.getBoundingClientRect();
+    const s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    return { x: r.left + (r.width - v.videoWidth * s) / 2, y: r.top + (r.height - v.videoHeight * s) / 2, w: v.videoWidth * s, h: v.videoHeight * s };
+  });
+  await page.mouse.click(g.x + ((p0[1] + p0[3]) / 2) * g.w, g.y + ((p0[2] + p0[4]) / 2) * g.h);
+  await side.getByTestId('example-choose').waitFor();
+  await side.getByTestId('example-set').click();
+  await side.getByTestId('example-saved').getByText(/Guardado: colocación — 1 de validación/).waitFor();
+  step(`validation label: video reserved, player #${p0[0]} tapped on the video at ${(fr.ms / 1000).toFixed(1)} s, labelled «Colocación»`);
+
+  // ── Visión → Modelos → Validación: «Evaluar en mis videos» ──
+  await page.goto(BASE + '/vision/models?tab=validation');
+  await page.getByTestId('count-set').waitFor();
+  if (Number(await page.getByTestId('count-set').locator('td').nth(1).innerText()) !== 1) fail('validation count for «Colocación»');
+  await page.getByTestId('eval-summary').getByText(/cuentan ×0,8/).waitFor();
+  await page.getByTestId('evaluate-actions').click();
+  await page.getByTestId('eval-summary').getByText(/Evaluado/).waitFor({ timeout: 900_000 });
+  step('«Evaluar en mis videos»: the action model measured on the hand label (mAP50 and per-action precision / recall / F1 shown)');
+  await shot('s05-validation');
+
+  // ── Medir rendimiento ──
+  await page.getByRole('tab', { name: 'Rendimiento' }).click();
+  await page.getByTestId('bench-panel').getByLabel('Video para medir').selectOption({ index: 1 });
+  await page.getByTestId('bench-start').click();
+  await page.getByTestId('bench-stages').waitFor({ timeout: 900_000 });
+  const keys = await page.getByTestId('bench-stages').locator('tbody tr').evaluateAll((trs) => trs.map((t) => t.getAttribute('data-testid')));
+  for (const k of ['bench-decode', 'bench-detect_fp32', 'bench-players_fp32', 'bench-actions', 'bench-gamestate']) if (!keys.includes(k)) fail(`bench stage missing: ${k} (${keys.join(', ')})`);
+  step(`Medir rendimiento: ${keys.length} stages, ball / players / actions / VideoMAE included`);
+  await shot('s06-bench');
+
+  // ── Deleting a video deletes its results ──
+  await page.goto(BASE + '/videos');
+  const gone = page.getByTestId('video-row').filter({ hasText: 'Cámara fondo (2.º set)' });
+  await gone.getByRole('button', { name: 'Más acciones' }).click();
+  await page.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await gone.waitFor({ state: 'detached' });
+  const r = await page.evaluate(async (id) => (await fetch(`/api/vision/library/${id}/analysis`)).status, vid);
+  if (r !== 404) fail(`analysis still reachable after delete: ${r}`);
+  step('deleting the video removes its detections, game state and actions');
+
+  // ── Phone width ──
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() })).newPage();
+  for (const u of ['/videos', '/vision/models', '/vision/models?tab=validation']) {
+    await phone.goto(BASE + u);
+    await phone.waitForTimeout(1500);
+    const over = await phone.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    if (over > 1) fail(`phone overflow ${over}px on ${u}`);
+  }
+  step('phone: Videoteca and Modelos without horizontal scroll');
+
+  if (errors.length) fail(errors.join('\n'));
+  console.log('\nvision stack e2e OK');
+} finally {
+  await browser.close();
+}

@@ -21,9 +21,10 @@ const LABEL: Record<AnalysisStatus['state'], string> = {
   none: 'Sin analizar', queued: 'En cola', running: 'Analizando', done: 'Analizado', stale: 'Desactualizado', error: 'Error',
 };
 
-/** Status badge + Analizar / Reanalizar / Ver detecciones for one video row. */
-export function AnalysisCell({ videoId, label, status, analyzable, canEdit, onError }: {
-  videoId: string; label: string; status: AnalysisStatus | undefined; analyzable: boolean; canEdit: boolean; onError: (e: unknown) => void;
+/** Status badge + Analizar / Reanalizar / Ver detecciones for one video row. `blocked`: why it cannot be analysed now
+ * (the ball or player model of the stack is not downloaded). */
+export function AnalysisCell({ videoId, label, status, analyzable, canEdit, onError, blocked = null }: {
+  videoId: string; label: string; status: AnalysisStatus | undefined; analyzable: boolean; canEdit: boolean; onError: (e: unknown) => void; blocked?: string | null;
 }) {
   const qc = useQueryClient();
   if (!analyzable) return <span className="faint" title="Los enlaces externos no tienen archivo en esta computadora">—</span>;
@@ -34,14 +35,14 @@ export function AnalysisCell({ videoId, label, status, analyzable, canEdit, onEr
   const s = status.state;
   const cls = s === 'done' ? 'badge-success' : s === 'stale' ? 'badge-warning' : s === 'running' || s === 'queued' ? 'badge-accent' : s === 'error' ? 'badge-live' : '';
   const pct = s === 'running' && status.progress?.pct != null ? ` ${Math.round(status.progress.pct * 100)} %` : '';
-  const title = s === 'done' || s === 'stale' ? `Versión ${status.version}${status.ballDetectedPct != null ? ` · balón en ${status.ballDetectedPct} % de los fotogramas` : ''}${s === 'stale' ? ` · la versión activa es ${status.activeVersion}` : ''}`
+  const title = s === 'done' || s === 'stale' ? `volleyball_analytics${status.ballDetectedPct != null ? ` · balón en ${status.ballDetectedPct} % de los fotogramas` : ''}${status.gameState ? ' · con estado de juego' : ' · sin estado de juego'}${s === 'stale' ? ' · los modelos cambiaron desde este análisis (o es de antes del cambio)' : ''}`
     : s === 'error' ? status.error?.message ?? '' : status.progress?.message ?? '';
   return (
     <span className="analysis-cell" data-testid="analysis-cell" data-state={s}>
-      <span className={`badge ${cls}`} title={title}>{LABEL[s]}{pct}{(s === 'done' || s === 'stale') && status.version ? ` · ${status.version}` : ''}</span>
+      <span className={`badge ${cls}`} title={title}>{LABEL[s]}{pct}</span>
       {(s === 'done' || s === 'stale') && <Link className="btn btn-sm btn-ghost" to={`/videos/${videoId}/vision`} data-testid="open-vision">Ver detecciones</Link>}
-      {canEdit && (s === 'none' || s === 'error') && <button className="btn btn-sm btn-tinted" onClick={start} data-testid="analyze">{s === 'error' ? 'Reintentar' : 'Analizar'}</button>}
-      {canEdit && s === 'stale' && <button className="btn btn-sm btn-tinted" onClick={start} data-testid="reanalyze">Reanalizar</button>}
+      {canEdit && (s === 'none' || s === 'error') && <button className="btn btn-sm btn-tinted" onClick={start} disabled={!!blocked} title={blocked ?? undefined} data-testid="analyze">{s === 'error' ? 'Reintentar' : 'Analizar'}</button>}
+      {canEdit && s === 'stale' && <button className="btn btn-sm btn-tinted" onClick={start} disabled={!!blocked} title={blocked ?? undefined} data-testid="reanalyze">Reanalizar</button>}
       {canEdit && (s === 'queued' || s === 'running') && status.jobId && (
         <button className="btn btn-sm btn-ghost" onClick={async () => { try { await visionApi.cancel(status.jobId!); void qc.invalidateQueries({ queryKey: ['vision-analyses'] }); } catch (e) { onError(e); } }}>Cancelar</button>
       )}

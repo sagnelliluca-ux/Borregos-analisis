@@ -2,30 +2,18 @@
 belong to the user's organisation) before they reach this service."""
 from __future__ import annotations
 
-import shutil
-import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, Body, File, UploadFile
+from fastapi import APIRouter, Body
 from fastapi.responses import FileResponse
 
-from .. import ACTION_CLASSES, ACTION_LABELS
+from .. import ACTION_CLASSES, ACTION_LABELS, stack
 from ..errors import VisionError
 from ..jobs import Jobs
 from ..pipeline import results
 from ..store import Paths
 from . import chain as chain_mod
 from . import engines, examples, job
-
-
-IMPORT_LIMIT = 64 << 20
-
-
-def eval_after(p: Paths, submit, version_id: str | None) -> dict | None:
-    """A newly imported engine is evaluated on your validation videos right away, if you have any."""
-    if not version_id or not submit or not examples.counts(p).get("validationFrames"):
-        return None
-    return submit("actions-eval", {"engines": [f"acciones:{version_id}"]}, "Evaluar el motor importado en mis videos de validación")
 
 
 def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
@@ -39,50 +27,14 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     def live_job(kind: str, match=lambda j: True) -> dict | None:
         return next((j for j in jobs.list() if j["kind"] == kind and j["status"] in ("queued", "running") and match(j)), None)
 
-    def poses_job() -> dict | None:
-        """Queues the keypoints of new examples (GPU lane: it waits behind a training instead of competing with it)."""
-        if not engines.pose_available(p):
-            return None
-        return live_job("poses") or jobs.submit("poses", {}, "Pose de los ejemplos de acciones")
-
-    # ───────────── Engines and examples ─────────────
+    # ───────────── The action model and your validation set ─────────────
     @r.get("/actions/status")
     def status():
         examples.prune_deleted_videos(p, videos_dir)
-        return {"classes": [{"key": c, "label": ACTION_LABELS[c]} for c in ACTION_CLASSES],
-                "engines": [engines.card(p, k) for k in engines.ENGINES], "own": engines.own_cards(p),
-                "detectors": engines.detector_keys(p), "defaultDetector": job.default_detector(p), "counts": examples.counts(p),
-                "jobs": {k: live_job(k) for k in ("poses", "actions-eval", "engine-download")}}
+        return {"classes": [{"key": c, "label": ACTION_LABELS[c]} for c in ACTION_CLASSES], "model": stack.card(p, engines.KEY),
+                "available": engines.available(p), "counts": examples.counts(p), "jobs": {"actions-eval": live_job("actions-eval")}}
 
-    @r.post("/actions/engines/{key}/download")
-    def download(key: str):
-        if key not in engines.ENGINES:
-            raise VisionError("bad_param", f"Motor desconocido: {key}")
-        running = live_job("engine-download", lambda j: j["params"].get("key") == key)
-        return {"job": running or jobs.submit("engine-download", {"key": key}, f"Descargar «{engines.ENGINES[key]['label']}»")}
-
-    @r.post("/actions/engines/{key}/import")
-    def import_engine(key: str, file: UploadFile = File(...)):
-        """«Importar ZIP descargado» (when Google Drive refuses the automatic download)."""
-        if key not in engines.ENGINES:
-            raise VisionError("bad_param", f"Motor desconocido: {key}")
-        p.engines.mkdir(parents=True, exist_ok=True)
-        name = Path(file.filename or "archivo").name
-        fd, tmp = tempfile.mkstemp(suffix=Path(name).suffix, dir=p.engines)
-        try:
-            size = 0
-            with open(fd, "wb") as f:
-                while chunk := file.file.read(1 << 20):
-                    size += len(chunk)
-                    if size > IMPORT_LIMIT:
-                        raise VisionError("too_big", "El archivo es demasiado grande para ser ese ZIP.", "Revisa que sea el ZIP de la ficha del motor.")
-                    f.write(chunk)
-            res = engines.import_file(p, key, Path(tmp), name)
-        finally:
-            Path(tmp).unlink(missing_ok=True)
-        return {"result": {**res, "evalJob": eval_after(p, jobs.submit, res.get("version"))}, "engine": engines.card(p, key)}
-
-    # Examples are addressed through their video (/library/<video>/…), so the main app checks the organisation.
+    # Labels are addressed through their video (/library/<video>/…), so the main app checks the organisation.
     @r.get("/library/examples")
     def list_examples(ids: str = ""):
         wanted = {results.check_id(i) for i in ids.split(",") if i}
@@ -111,17 +63,10 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         examples.delete(p, eid)
         return {"ok": True, "counts": examples.counts(p)}
 
-    @r.post("/actions/poses")
-    def compute_poses():
-        j = poses_job()
-        if not j:
-            raise VisionError("no_model", "Falta descargar el modelo de pose.", "Descárgalo arriba, en «Motores».")
-        return {"job": j}
-
     @r.post("/actions/evaluate")
-    def evaluate(body: dict = Body(default={})):
-        keys = [str(k) for k in body.get("engines") or []]
-        return {"job": live_job("actions-eval") or jobs.submit("actions-eval", {"engines": keys}, "Evaluar motores en mis videos de validación")}
+    def evaluate():
+        engines.info(p)
+        return {"job": live_job("actions-eval") or jobs.submit("actions-eval", {}, "Evaluar el modelo de acciones en mis videos de validación")}
 
     # ───────────── Per video ─────────────
     @r.post("/library/{vid}/examples")
@@ -131,7 +76,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         tr = body.get("track")
         ex = examples.create(p, videos_dir, vid, int(body.get("ms") or 0), list(body.get("box") or []), str(body.get("action") or ""),
                              int(tr) if isinstance(tr, (int, float)) else None)
-        return {"example": ex, "counts": examples.counts(p), "posesJob": poses_job()}
+        return {"example": ex, "counts": examples.counts(p)}
 
     @r.put("/library/{vid}/validation")
     def put_validation(vid: str, body: dict = Body(...)):
@@ -156,16 +101,9 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         if running:
             return {"job": running, "existing": True}
         q = job.options(body)
-        if q["engine"] in ("detector", "combined"):
-            keys = job.detector_keys_of(p, q)
-            if not keys:
-                raise VisionError("no_model", "No hay ningún detector de acciones.",
-                                  "Descarga «VolleyVision original» o «VolleyballAnalytics», o entrena una versión en Visión → Entrenamiento → Acciones.")
-            for k in keys:
-                engines.resolve_detector(p, k)
-            q["detector"] = keys[0]
-            q["detectors"] = keys if q["engine"] == "combined" else None
-        names = {"pose": "prototipos de pose", "detector": "detector", "combined": "combinado"}
+        engines.info(p)  # fails clearly if the action model is not downloaded
+        q["detector"], q["detectors"] = engines.KEY, None
+        names = {"detector": "detector", "combined": "combinado"}
         label = str(body.get("label") or "video")[:120]
         return {"job": jobs.submit("actions", {"videoId": vid, "label": label, **q}, f"Acciones · {label} ({names[q['engine']]})")}
 
@@ -183,12 +121,7 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
 
 
 def handlers(p: Paths, videos_dir: Path | None, submit=None) -> dict:
-    """`submit(kind, params, title)` queues a follow-up job (the evaluation of a downloaded engine)."""
     from . import validation
-
-    def download(c):
-        res = engines.download(p, c.params["key"], progress=c.progress, cancelled=c.cancelled)
-        return {**res, "evalJob": eval_after(p, submit, res.get("version"))}
 
     def need() -> Path:
         if not videos_dir:
@@ -197,7 +130,5 @@ def handlers(p: Paths, videos_dir: Path | None, submit=None) -> dict:
 
     return {
         "actions": lambda c: job.run(c, p, need()),
-        "poses": lambda c: job.compute_poses(c, p),
         "actions-eval": lambda c: validation.run(c, p),
-        "engine-download": download,
     }

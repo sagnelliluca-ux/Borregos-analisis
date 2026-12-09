@@ -141,7 +141,7 @@ export class VisionManager {
     if (this.state === 'running' && this.proc && this.proc.exitCode === null) return Promise.resolve();
     if (this.starting) return this.starting;
     const py = this.python();
-    if (!py) return Promise.reject(Object.assign(new Error('El módulo de visión no está instalado. Instálalo en Visión → Entrenamiento → Módulo.'), { statusCode: 409 }));
+    if (!py) return Promise.reject(Object.assign(new Error('El módulo de visión no está instalado. Instálalo en Visión → Modelos → Módulo.'), { statusCode: 409 }));
     this.starting = (async () => {
       this.state = 'starting';
       this.error = null;

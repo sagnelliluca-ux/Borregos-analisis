@@ -2,7 +2,6 @@
  * /api/vision — the vision module (see docs/VISION.md).
  *
  *   /api/vision/module…          handled here: install, start, stop, status of the Python environment
- *   /api/vision/videos/from-library   links a Videoteca video (by id) without copying it
  *   everything else              forwarded as-is to the Python service (started on first use)
  *
  * Every request needs a staff session; anything that changes something needs an editor role and the
@@ -10,8 +9,6 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Readable } from 'node:stream';
-import path from 'node:path';
-import { existsSync } from 'node:fs';
 import { canEdit } from '@volleyscope/domain';
 import { HttpError } from '../lib/errors.js';
 import type { VisionManager } from '../lib/vision.js';
@@ -20,7 +17,7 @@ const PASS_HEADERS = ['content-type', 'content-length', 'cache-control', 'conten
 
 export default async function visionRoutes(app: FastifyInstance, opts: { vision: VisionManager; dataDir: string }) {
   const vm = opts.vision;
-  // Bodies are streamed to the Python service untouched (videos and dataset zips can be gigabytes).
+  // Bodies are streamed to the Python service untouched (a model ZIP imported by hand can be ~1 GB).
   app.removeAllContentTypeParsers();
   app.addContentTypeParser('*', (_req, _payload, done) => done(null, undefined));
   app.addHook('onRequest', app.authenticate);
@@ -50,23 +47,6 @@ export default async function visionRoutes(app: FastifyInstance, opts: { vision:
   });
   app.post('/module/start', async () => { await vm.ensure(); return vm.status(); });
   app.post('/module/stop', async () => { await vm.stop(); return vm.status(); });
-
-  // ───────────── Videoteca → training video ─────────────
-  app.post('/videos/from-library', async (req) => {
-    const b = await json(req);
-    const { rows } = await app.db.query('SELECT id, label FROM videos WHERE id=$1 AND org_id=$2', [String(b.videoId ?? ''), req.user_.orgId]);
-    if (!rows[0]) throw new HttpError(404, 'Video no encontrado');
-    const file = path.join(opts.dataDir, 'videos', `${rows[0].id}.bin`);
-    if (!existsSync(file)) throw new HttpError(410, 'El archivo de ese video ya no está');
-    await vm.ensure();
-    const r = await fetch(vm.url('/videos/link'), {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-vision-token': vm.token },
-      body: JSON.stringify({ path: file, label: rows[0].label, libraryId: rows[0].id }),
-    });
-    const data = await r.json();
-    if (!r.ok) throw Object.assign(new HttpError(r.status, data?.error?.message ?? 'Error del módulo de visión'), { details: data?.error });
-    return data;
-  });
 
   // ───────────── Videoteca videos: only the organisation's own ─────────────
   const ownIds = async (orgId: string, ids: string[]) => {
@@ -108,7 +88,7 @@ export default async function visionRoutes(app: FastifyInstance, opts: { vision:
         duplex: hasBody && jsonBody == null ? 'half' : undefined,
       });
     } catch {
-      throw new HttpError(503, 'El módulo de visión no responde. Reinícialo en Visión → Entrenamiento → Módulo.');
+      throw new HttpError(503, 'El módulo de visión no responde. Reinícialo en Visión → Modelos → Módulo.');
     }
     reply.status(r.status);
     for (const h of PASS_HEADERS) { const v = r.headers.get(h); if (v) reply.header(h, v); }

@@ -1,5 +1,7 @@
 # Fase 0 · Auditoría: modelo propio en la Videoteca y en vivo
 
+> **Histórico.** Describe una fase anterior al cambio al stack de volleyball_analytics (diciembre de 2026). Tobio, la familia «Detección», VolleyVision, los prototipos de pose y el entrenamiento dentro de la app ya no existen; lo vigente está en [`VISION.md`](VISION.md).
+
 Fecha: 8 dic 2026. Solo lectura: no se cambió nada del proyecto. Rama revisada: `vision` (commit `88068ba`).
 
 ---

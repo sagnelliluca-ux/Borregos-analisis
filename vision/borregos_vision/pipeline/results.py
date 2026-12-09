@@ -131,3 +131,25 @@ def ball_series(vdir: Path) -> list[tuple[int, list | None]]:
 
 def delete(vdir: Path) -> None:
     shutil.rmtree(vdir, ignore_errors=True)
+
+
+def probe(path: str | Path) -> dict:
+    """Size, frame rate and duration of a video (and that it can be read)."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        raise VisionError("video_unreadable", "No se pudo abrir el video.", "Prueba con un MP4 (H.264) o un WebM grabado por la app.")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+    frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    info = {
+        "width": int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0),
+        "height": int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0),
+        "fps": round(fps, 3) if 0 < fps < 1000 else None,
+        "durationMs": int(frames / fps * 1000) if fps and 0 < fps < 1000 and frames > 0 else None,
+    }
+    ok, _ = cap.read()
+    cap.release()
+    if not ok:
+        raise VisionError("video_unreadable", "El video no tiene fotogramas legibles.")
+    return info

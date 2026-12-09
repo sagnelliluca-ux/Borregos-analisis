@@ -21,6 +21,7 @@ import numpy as np
 
 from .. import ACTION_CLASSES
 from ..jobs import Cancelled
+from ..pipeline import runtime
 
 IOU_MIN = 0.3
 
@@ -40,7 +41,7 @@ def _predict(loaded, imgs: list[np.ndarray], conf: float, aux: list | None = Non
     """Action boxes per image (our class index, confidence, normalised box). With `aux`, the boxes of a «ball» class
     are appended to it per image as (confidence, [cx, cy])."""
     with loaded.lock:
-        res = loaded.model.predict(imgs, imgsz=loaded.imgsz, conf=conf, half=loaded.half, device=loaded.device, verbose=False)
+        res = loaded.model.predict(imgs, imgsz=loaded.imgsz, conf=conf, device=loaded.device, verbose=False, **runtime.precision(loaded.half))
     names = getattr(loaded.model, "names", None) or {}
     ball_ids = {int(k) for k, v in names.items() if str(v) == AUX_BALL and int(k) not in loaded.class_map}
     out = []

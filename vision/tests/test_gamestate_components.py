@@ -1,5 +1,6 @@
-"""Game state: what VideoMAE sees (the whole frame, never the central crop; 1 s whatever the fps), and the optional
-component that installs transformers without touching any package you already have."""
+"""Game state: what VideoMAE sees (the whole frame, never the central crop; 1 s whatever the fps), how its windows
+become segments and rallies (with your corrections), and the optional components that install transformers / dill
+without touching any package you already have."""
 from __future__ import annotations
 
 import json
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 from borregos_vision import components
 from borregos_vision.app import create_app
 from borregos_vision.errors import VisionError
-from borregos_vision.gamestate import preprocess
+from borregos_vision.gamestate import preprocess, segments
 from borregos_vision.store import Paths
 
 from conftest import wait_job
@@ -57,6 +58,48 @@ def test_the_window_is_one_second_at_any_frame_rate():
     assert preprocess.sample_indices(8) == [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]  # short window: repeats
     with pytest.raises(ValueError):
         preprocess.prepare([])
+
+
+# ───────────── Windows → segments → rallies ─────────────
+
+def _w(states, confs=None):
+    confs = confs or [0.95] * len(states)
+    return [{"startMs": i * 1000, "endMs": (i + 1) * 1000, "state": s, "conf": c} for i, (s, c) in enumerate(zip(states, confs))]
+
+
+def test_segments_and_rallies_from_windows():
+    ws = _w(["no-play", "service", "play", "play", "play", "no-play", "no-play", "service", "play", "no-play"])
+    g = segments.summarize(ws)
+    assert [(x["state"], x["startMs"], x["endMs"]) for x in g["segments"]] == [
+        ("no-play", 0, 1000), ("service", 1000, 2000), ("play", 2000, 5000), ("no-play", 5000, 7000),
+        ("service", 7000, 8000), ("play", 8000, 9000), ("no-play", 9000, 10000)]
+    assert [(r["startMs"], r["endMs"], r["serviceMs"]) for r in g["rallies"]] == [(1000, 5000, 1000), (7000, 9000, 7000)]
+    assert g["share"] == {"service": 20.0, "play": 40.0, "no-play": 40.0}
+    assert segments.state_at(g["segments"], 4999) == "play" and segments.state_at(g["segments"], 5000) == "no-play"
+    assert segments.state_at(g["segments"], 99_000) is None
+
+
+def test_smoothing_keeps_sure_windows_and_short_serves():
+    # One unsure «no-play» inside play is noise; a sure one is not; a «service» of 0.6 between no-play stays.
+    g = segments.summarize(_w(["play", "no-play", "play"], [0.9, 0.6, 0.9]))
+    assert [x["state"] for x in g["segments"]] == ["play"] and g["smoothed"] == 1
+    g = segments.summarize(_w(["play", "no-play", "play"], [0.9, 0.9, 0.9]))
+    assert [x["state"] for x in g["segments"]] == ["play", "no-play", "play"]
+    g = segments.summarize(_w(["no-play", "service", "no-play"], [0.9, 0.6, 0.9]))
+    assert [x["state"] for x in g["segments"]] == ["no-play", "service", "no-play"]
+    # Play after no-play without a serve seen: a rally all the same, flagged.
+    g = segments.summarize(_w(["no-play", "play", "play", "no-play"]))
+    assert g["rallies"][0]["serviceMs"] is None and g["rallies"][0]["flags"] == ["sin saque visto"]
+
+
+def test_your_corrections_win_and_are_never_smoothed():
+    ws = _w(["service", "play", "play", "play"])
+    g = segments.summarize(ws, [{"startMs": 1000, "endMs": 2000, "state": "no-play"}])
+    assert [x["state"] for x in g["segments"]] == ["service", "no-play", "play"] and g["corrected"] == 1 and g["smoothed"] == 0
+    assert g["segments"][1]["byYou"] and len(g["rallies"]) == 2
+    # A correction covers a window only if it overlaps at least half of it.
+    g = segments.summarize(ws, [{"startMs": 1600, "endMs": 2000, "state": "no-play"}])
+    assert g["corrected"] == 0
 
 
 # ───────────── The optional component ─────────────
