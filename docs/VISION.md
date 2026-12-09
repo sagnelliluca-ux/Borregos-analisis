@@ -113,6 +113,34 @@ cerca, defensa sin cubrir). Tus revisiones (Correcto / otra acción / No es acci
 volver a detectar. **Nada se escribe al partido**: primero vendrá la estadística provisional por video y después la
 aceptación en el partido, con tu revisión.
 
+## Estadística provisional (fase B)
+
+Bajo el video, en el reproductor de la Videoteca, en cuanto hay acciones detectadas (`packages/domain/src/visionStats.ts`):
+
+- **Tabla acción × lado** (saque, recepción, colocación, ataque, bloqueo, defensa × lado cercano, lado lejano, sin lado,
+  total). Cada cifra cuenta solo las acciones **automáticas** y las que **revisaste** (confirmadas o corregidas); al
+  lado, en naranja, «+N» pendientes que aún no cuentan. Los toques fuera de juego y los descartados nunca cuentan.
+  Una revisión en el panel Acciones mueve la cifra al instante.
+- **Cada cifra es trazable**: al tocarla salen sus momentos (hora, rally, jugador seguido, confianza, estado).
+  «Reproducir los N clips» los pone uno tras otro en el reproductor (de 2 s antes a 1,5 s después de cada toque).
+  «Guardar como lista de reproducción» crea esos clips sobre el video (etiquetas «visión», «provisional» y su estado;
+  en la nota, la confianza y los motivos) y una lista con ellos, que se usa en **Análisis de video** como cualquier
+  otra (reproducir, exportar). Es lo único que se guarda, y solo cuando lo pulsas.
+- **Rallies** del estado de juego: cuántos, duración media y el más largo, y qué lado sacó en cada uno (el lado del
+  primer saque que cuenta).
+- **Descargar CSV**: una fila por acción (tiempo, rally, acción, lado, estado, si cuenta, confianza, jugador seguido,
+  inicio y fin de su clip, motivos), separado por «;» para Excel.
+- Debajo, lo que estas cifras **no** pueden decir: que no están en el partido, que la defensa no cuenta sin tu
+  confirmación, el ×0,8 mientras el modelo no esté validado en tus videos, lados sin calibración, y que los lados son
+  los de la cámara (qué equipo está en cada lado, set por set, y los jugadores llegan al aceptar en el partido).
+
+No se inventa nada: no hay puntos ganados, marcador ni jugadores con nombre, porque el video no los da todavía.
+
+En el clip de 25 s de la validación: **2 cuentan** (saque del lado lejano, colocación del lado cercano, ambas
+automáticas y correctas a ojo) y **4 pendientes** (saque lejano y saque sin lado — este era un ataque —, recepción
+cercana, bloqueo lejano); 8 toques fuera de juego no cuentan. 2 rallies, duración media 7 s, el más largo 8 s; en uno
+se sabe que sacó el lado lejano. Con revisar las 4 pendientes (unos segundos cada una) las cifras quedan completas.
+
 ## Validación en tus videos
 
 En el reproductor → Acciones activa «Reservado para validación» y etiqueta acciones (pausa en el toque y toca al
@@ -156,10 +184,10 @@ Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de b
 | Prueba | Resultado |
 |---|---|
 | Servicio Python (`pytest`): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 36 ✔ |
-| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir | 95 ✔ |
+| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV) | 100 ✔ |
 | API Node (`vitest`), incluido el reenvío al servicio Python real (estado del stack, importación multipart, propiedad por organización, errores con su forma) | 35 ✔ |
 | Servidor Rust (`cargo test`): código embebido completo y sin los archivos eliminados | ✔ |
-| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
+| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
 
 La e2e encontró un error anterior a esta fase: con el zoom de la interfaz (tipografía ampliada), tocar a un jugador
 o arrastrar una esquina de la calibración caía hasta un 10 % desplazado hacia abajo y a la derecha. Corregido

@@ -155,6 +155,50 @@ try {
   step(`actions (combined): ${ch.stats.candidates} candidates, ${ch.stats.contacts} contacts, ${ch.stats.outOfPlay} out of play, ${ch.rallies.length} rallies from the game state; notes say «sin defensa» and «×0,8 sin validar»`);
   await shot('s04-actions');
 
+  // ── Phase B: provisional statistics under the video, each number traceable to its clips ──
+  const stats = page.getByTestId('vp-stats');
+  await stats.getByText('No está en el partido', { exact: true }).waitFor();
+  const summary = async () => {
+    const t = await stats.getByTestId('stats-summary').innerText();
+    return { counted: Number(/(\d+)\s*cuentan/.exec(t)[1]), pending: Number(/(\d+)\s*pendientes/.exec(t)[1]) };
+  };
+  const s0 = await summary();
+  if (s0.counted + s0.pending < 1) fail('no actions in the provisional statistics');
+  if (s0.pending > 0) {  // your review counts at once: a pending action you confirm moves into the numbers
+    await side.getByTestId('review-confirm').first().click();
+    await until(async () => { const s = await summary(); return s.counted === s0.counted + 1 && s.pending === s0.pending - 1; }, 15_000, 'confirmed action counted');
+  }
+  const s1 = await summary();
+  step(`provisional statistics: ${s1.counted} actions count (automatic + reviewed), ${s1.pending} pending apart${s0.pending ? '; confirming one moved it into the numbers' : ''}`);
+  // This video was analysed before its calibration: the actions have no side, and the notes say what to do.
+  await stats.getByTestId('stats-caveats').getByText(/acciones sin lado: .* reanaliza el video/).waitFor();
+  await stats.getByTestId('stats-caveats').getByText(/^Defensas: el modelo no tiene esa clase/).waitFor();
+  const cellBtn = stats.getByTestId('stats-table').locator('button[data-testid$="-all"]').first();
+  const cellId = await cellBtn.getAttribute('data-testid');
+  await cellBtn.click();
+  const nItems = await stats.getByTestId('stats-item').count();
+  if (nItems < 1) fail(`no actions behind ${cellId}`);
+  await stats.getByTestId('stats-play').click();
+  await page.getByTestId('vp-seq').getByText(/^Clip 1 de/).waitFor();
+  await page.getByTestId('vp-seq').waitFor({ state: 'detached', timeout: 60_000 + nItems * 6000 });
+  step(`«${cellId}»: ${nItems} moments listed; «Reproducir» played their clips one after the other`);
+  await shot('s05-stats');
+  await stats.getByTestId('stats-save').click();
+  await stats.getByTestId('stats-saved').waitFor();
+  const pls = (await api('GET', '/api/playlists')).playlists.filter((p) => p.name.startsWith('Visión · '));
+  if (pls.length !== 1 || pls[0].items.length !== nItems) fail(`playlist: ${JSON.stringify(pls)}`);
+  const clips = (await api('GET', '/api/clips')).clips.filter((c) => c.tags.includes('visión') && c.tags.includes('provisional'));
+  if (clips.length !== nItems || clips.some((c) => c.videoId !== vid || c.endMs - c.startMs !== 3500)) fail(`clips: ${JSON.stringify(clips)}`);
+  await stats.getByTestId('stats-saved').click();
+  await page.getByText(pls[0].name).first().waitFor({ timeout: 30_000 });
+  step(`«Guardar como lista de reproducción»: «${pls[0].name}» with ${nItems} clips (3,5 s each, tagged «visión», «provisional»), shown in Análisis de video`);
+  await page.goto(`${BASE}/videos/${vid}/vision`);
+  await page.getByTestId('vp-stats').waitFor({ timeout: 60_000 });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('stats-csv').click()]);
+  const csv = fs.readFileSync(await dl.path(), 'utf8').replace(/^﻿/, '').split('\r\n').filter(Boolean);
+  if (!csv[0].startsWith('tiempo;ms;rally;accion;lado;estado;cuenta') || csv.length - 1 !== s1.counted + s1.pending) fail(`csv: ${csv.length - 1} rows, header ${csv[0]}`);
+  step(`«Descargar CSV»: ${csv.length - 1} rows, one per action, with its clip and whether it counts`);
+
   // ── A validation label: reserve the video, tap a detected player ──
   await side.getByTestId('examples-box').getByText(/Reserva uno o dos videos/).waitFor();
   await side.getByRole('switch', { name: 'Reservado para validación' }).click();

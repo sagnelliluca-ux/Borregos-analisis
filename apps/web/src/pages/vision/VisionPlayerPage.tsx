@@ -7,6 +7,7 @@ import { VideoPlayer, type PlayerHandle } from '../../components/video/VideoPlay
 import { VisionAlert } from '../../components/vision/common';
 import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsSide';
 import { GameStateBar } from '../../components/vision/GameStateBar';
+import { ProvisionalStatsPanel, type SeqClip } from '../../components/vision/ProvisionalStatsPanel';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
 import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame, type GameState } from '../../lib/vision';
@@ -65,7 +66,26 @@ export function VisionPlayerPage() {
     setErr(null); setBusy(true);
     try { await fn(); await an.refetch(); void qc.invalidateQueries({ queryKey: ['vision-analyses'] }); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  const seek = (ms: number) => { player.current?.pause(); player.current?.seek(ms); };
+  const seek = (ms: number) => { setSeq(null); player.current?.pause(); player.current?.seek(ms); };
+  // Clips played one after the other (a number of the provisional statistics): each from its start to its end.
+  const [seq, setSeq] = useState<{ clips: SeqClip[]; i: number } | null>(null);
+  const seqRef = useRef(seq);
+  seqRef.current = seq;
+  const playClips = (clips: SeqClip[]) => {
+    if (!clips.length) return;
+    setSeq({ clips, i: 0 });
+    player.current?.seek(clips[0]!.startMs);
+    void player.current?.play();
+  };
+  const onTime = (ms: number) => {
+    const q = seqRef.current;
+    if (!q) return;
+    const c = q.clips[q.i]!;
+    if (ms < c.endMs) return;
+    const next = q.clips[q.i + 1];
+    if (next) { seqRef.current = { ...q, i: q.i + 1 }; setSeq(seqRef.current); player.current?.seek(next.startMs); }
+    else { seqRef.current = null; setSeq(null); player.current?.pause(); }
+  };
 
   return (
     <div className="page vision-player">
@@ -80,14 +100,18 @@ export function VisionPlayerPage() {
       <div className="vp-grid">
         <div className="vp-main">
           <div className="vp-stage">
-            <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} />
+            <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} onTime={onTime} />
             {a && video && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
               marks={marks} pick={picking} onPick={(pp) => { setPicking(false); setPicked(pp); }} />}
           </div>
+          {seq && <div className="alert alert-info row-wrap" data-testid="vp-seq">Clip {seq.i + 1} de {seq.clips.length} · {seq.clips[seq.i]!.label}<div className="spacer" />
+            <button className="btn btn-sm btn-ghost" onClick={() => { setSeq(null); player.current?.pause(); }}>Detener</button></div>}
           {a && <GameStateBar videoId={id} gs={an.data?.gameState ?? null} durationMs={a.video.durationMs ?? 0} canEdit={canEdit}
             currentMs={() => player.current?.currentMs() ?? 0} seek={seek} onError={setErr}
             onChanged={(gs: GameState) => qc.setQueryData(['vision-analysis', id], (d: typeof an.data) => (d ? { ...d, gameState: gs } : d))}
             missingHint={st?.gameState === false ? 'Sin estado de juego (saque / juego / sin juego): descarga «Estado de juego» en Visión → Modelos y reanaliza el video.' : null} />}
+          {a && actQ.data?.chain && <ProvisionalStatsPanel chain={actQ.data.chain} videoId={id} videoLabel={video?.label ?? 'video'} matchId={video?.matchId ?? null}
+            canEdit={canEdit} seek={seek} playClips={playClips} onError={setErr} />}
           {st && (st.state === 'running' || st.state === 'queued') && (
             <div className="alert alert-info" data-testid="vp-running">{st.state === 'queued' ? 'En cola para analizar…' : `Analizando… ${Math.round((st.progress?.pct ?? 0) * 100)} % · ${st.progress?.message ?? ''}`}</div>
           )}

@@ -1376,6 +1376,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .gsbar-current { margin-left: auto; }
 .gsbar-fix { font-size: 13px; gap: 6px; }
 .gsbar-empty { font-size: 13px; }
+/* Provisional statistics (phase B): each number opens the actions behind it. */
+.stats-table td, .stats-table th { white-space: nowrap; }
+.stat-cell { border: 1px solid transparent; background: none; border-radius: 6px; padding: 2px 8px; cursor: pointer; color: inherit; font: inherit; display: inline-flex; gap: 4px; align-items: baseline; }
+.stat-cell:hover { border-color: var(--border); }
+.stat-cell.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.stat-pend { color: var(--warning); font-size: 12px; }
+.stats-detail { border-top: 1px solid var(--border); padding-top: 10px; }
+.stats-caveats { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 2px; }
 .vp-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .vp-cal { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 .vp-cal-poly { fill: rgba(242, 176, 0, 0.12); stroke: #f2b000; stroke-width: 2; }

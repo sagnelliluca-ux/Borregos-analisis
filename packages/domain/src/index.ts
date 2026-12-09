@@ -9,3 +9,4 @@ export * from './flow.js';
 export * from './serve.js';
 export * from './report.js';
 export * from './vision.js';
+export * from './visionStats.js';
