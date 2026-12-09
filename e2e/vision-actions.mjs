@@ -122,7 +122,7 @@ try {
   const side = page.getByTestId('vp-actions');
   await side.waitFor();
   await side.getByLabel('Combinado').check();
-  await side.getByTestId('detector-pick').selectOption('vv-original');
+  if (!(await side.getByTestId('det-vv-original').isChecked())) await side.getByTestId('det-vv-original').check();
   await side.getByTestId('detect-actions').click();
   await side.getByTestId('chain-engine').waitFor({ timeout: 900_000 });
   const pending0 = Number((await side.getByTestId('vp-pending-count').innerText()).match(/\d+/)[0]);

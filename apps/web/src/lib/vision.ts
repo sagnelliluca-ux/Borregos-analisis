@@ -88,7 +88,7 @@ export interface Dataset {
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'canceled' | 'interrupted';
 export interface GpuNow { name: string; driver: string; memUsedMb: number | null; memTotalMb: number | null; utilPct: number | null }
 export interface Job {
-  id: string; kind: 'train' | 'evaluate' | 'prelabel' | 'extract' | 'import' | 'download' | 'analyze' | 'bench' | 'actions' | 'poses' | 'actions-eval' | 'engine-download' | 'remap';
+  id: string; kind: 'train' | 'evaluate' | 'prelabel' | 'extract' | 'import' | 'download' | 'analyze' | 'bench' | 'actions' | 'poses' | 'actions-eval' | 'engine-download' | 'remap' | 'component';
   title: string; status: JobStatus;
   params: any; createdAt: string; startedAt: string | null; endedAt: string | null;
   progress: {
@@ -238,12 +238,16 @@ export interface Analysis {
 }
 /** One analysed frame: ball [cx, cy, w, h, conf, src] and players [[track, x1, y1, x2, y2, conf, courtX, courtY]] (normalised). */
 export interface DetFrame { f: number; ms: number; b: [number, number, number, number, number, 'det' | 'roi' | 'interp' | 'pred'] | null; p: [number, number, number, number, number, number, number | null, number | null][] }
-export interface BenchStage { key: string; label: string; ms: number; fps: number | null; preprocessMs?: number; inferenceMs?: number; postprocessMs?: number; playersPerFrame?: number }
+export interface BenchStage {
+  key: string; label: string; ms: number; fps: number | null; preprocessMs?: number; inferenceMs?: number; postprocessMs?: number; playersPerFrame?: number;
+  /** Action detectors and VideoMAE: weights in memory and the peak GPU memory of one inference (null on CPU). */
+  weightsMb?: number; vramPeakMb?: number | null; note?: string; engine?: string;
+}
 export interface BenchResult {
   at: string; gpu: ServiceStatus['gpu'] & { cudaVersion?: string | null; capability?: string }; stages: BenchStage[]; notes: string[];
   model?: Analysis['model']; video?: { videoId: string; width: number; height: number };
   memory: { freeMb?: number; totalMb?: number; peakAllocatedMb?: number; reservedMb?: number }; memoryBefore?: BenchResult['memory'];
-  estimates: { liveFps: number; liveLatencyMs: number; videoFps: number };
+  estimates: { liveFps: number; liveLatencyMs: number; videoFps: number; gameStateMsPerVideoSecond?: Record<'1' | '2', number> };
 }
 
 /** Analysis thresholds (defaults on the server: conf 0.1, ballStartConf 0.35, playerConf 0.25, model size, ROI 384). */
@@ -297,13 +301,23 @@ export const COURT_CORNERS: [number, number][] = [[0, 0], [9, 0], [9, 18], [0, 1
 export interface EngineCard {
   key: string; kind: 'detector' | 'pose'; label: string; model: string; present: boolean; mb?: number; imgsz?: number;
   sha256?: string | null; sha256Found?: string | null; downloadedAt?: string | null;
-  source?: { repo: string; commit?: string; path?: string; release?: string; asset?: string; author: string };
+  /** Engines published inside a ZIP (volleyball_analytics on Google Drive): only `member` is downloaded. */
+  zip?: { name: string; member: string; size: number; crc32: string; zipBytes: number; transferMb: number; page: string };
+  importedAt?: string | null; how?: 'descarga' | 'importación manual' | null; bytes?: number | null; transferred?: number | null;
+  /** The version of the family «Acciones» created from this engine. */
+  version?: { id: string; key: string; active: boolean } | null;
+  names?: string[]; classMap?: Record<string, string>; aux?: Record<string, string>;
+  /** Actions it only half covers (volleyball_analytics: «receive» is only a reception, no dig). */
+  partial?: Partial<Record<ActionKey, string>>;
+  unvalidated?: number;
+  source?: { repo: string; commit?: string; path?: string; release?: string; asset?: string; author: string; trainedAt?: string; data?: string;
+    drive?: { id: string; file: string; member: string } };
   license: { name: string; text: string; urls?: string[] };
-  authorMetrics?: { map50: number; precision: number; recall: number; note: string };
+  authorMetrics?: { map50: number; map50_95?: number; precision: number; recall: number; note: string; leaked?: boolean };
   limits?: string[];
   evals: Record<string, ActionEval>;
-  // Own versions
-  active?: boolean; createdAt?: string; metrics?: Metrics; perClass?: Record<string, Metrics | null>;
+  // Versions of the family «Acciones»
+  active?: boolean; createdAt?: string; metrics?: Metrics; perClass?: Record<string, Metrics | null>; origin?: string | null;
 }
 export type ActionEval = {
   kind: 'detector' | 'pose'; at: string; frames?: number; examples?: number; videos?: number; accuracy?: number | null;
@@ -339,8 +353,30 @@ export const actionsApi = {
   setValidation: (videoId: string, reserved: boolean) => call<{ validationVideos: string[]; counts: ActionCounts }>('PUT', `/library/${videoId}/validation`, { reserved }),
   actions: (videoId: string) => call<{ chain: import('@volleyscope/domain').VisionChain | null; job: Job | null; lastError: Job['error'];
     reserved: boolean; examples: ActionExample[] }>('GET', `/library/${videoId}/actions`),
-  detect: (videoId: string, o: { engine: ActionEngine; detector?: string | null; label?: string }) => call<{ job: Job; existing?: boolean }>('POST', `/library/${videoId}/actions`, o),
+  detect: (videoId: string, o: { engine: ActionEngine; detector?: string | null; detectors?: string[] | null; scanFps?: number; label?: string }) =>
+    call<{ job: Job; existing?: boolean }>('POST', `/library/${videoId}/actions`, o),
+  /** «Importar ZIP descargado»: the ZIP of the engine downloaded in the browser (when Google Drive refuses). */
+  importEngine: (key: string, file: File, onProgress?: (f: number) => void) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return upload<{ result: { key: string; sha256: string; bytes: number; version: string; evalJob: Job | null }; engine: EngineCard }>(
+      `/actions/engines/${encodeURIComponent(key)}/import`, form, onProgress);
+  },
   review: (videoId: string, id: string, decision: import('@volleyscope/domain').ReviewDecision | null) =>
     call<{ reviews: Record<string, unknown> }>('PUT', `/library/${videoId}/actions/review`, { id, decision }),
   deleteActions: (videoId: string) => call<{ ok: true }>('DELETE', `/library/${videoId}/actions`),
+};
+
+// ───────────── Optional components (transformers for «Estado de juego») ─────────────
+export interface ComponentInfo {
+  key: string; label: string; packages: string[]; module: string; expected: { count: number; mb: number }; license: string; why: string;
+  /** Installed version of its module, or null. */
+  installed: string | null;
+  record: { installedAt?: string; removedAt?: string; added?: Record<string, string>; count?: number; sizeMb?: number; unchanged?: number;
+    backup?: string; revertCommand?: string; version?: string; sameAsBackup?: boolean | null } | null;
+}
+export const componentsApi = {
+  list: () => call<{ components: ComponentInfo[]; job: Job | null }>('GET', '/components'),
+  install: (key: string) => call<{ job: Job; existing?: boolean }>('POST', `/components/${encodeURIComponent(key)}/install`, {}),
+  remove: (key: string) => call<{ job: Job; existing?: boolean }>('POST', `/components/${encodeURIComponent(key)}/remove`, {}),
 };

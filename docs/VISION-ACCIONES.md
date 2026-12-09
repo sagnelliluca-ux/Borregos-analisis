@@ -41,7 +41,9 @@ La auditoría previa está en `docs/VOLLEYVISION-AUDIT.md`. Esta fase agrega:
 |---|---|---|
 | **Detector** | Corre el detector de acciones sobre todo el video (10 veces por segundo). Ata cada caja al jugador que cubre (IoU ≥ 0,3) y vota por jugador: un evento necesita ≥ 3 cajas iguales del mismo jugador en 0,5 s. No usa el balón | VolleyVision original o una versión tuya |
 | **Prototipos de pose** | En cada contacto con el balón, lee la pose del jugador (YOLO11s-pose sobre un recorte ampliado, 3 fotogramas) y la compara con tus ejemplos | El modelo de pose y ≥ 5 ejemplos con pose por acción |
-| **Combinado** | Los contactos con el balón disparan. El detector, corrido solo alrededor de cada contacto, y la pose dan su opinión: 55 % / 45 %, y una sola opinión vale ×0,85. Las reglas del rally deciden y lo dudoso va a pendientes | Lo de arriba; sin pose funciona solo con el detector y lo avisa |
+| **Combinado** | Los contactos con el balón disparan. Uno o varios detectores (VolleyVision, VolleyballAnalytics, tus versiones), corridos solo alrededor de cada contacto, y la pose dan su opinión: 55 % detectores / 45 % pose, y una sola opinión vale ×0,85. Si no coinciden, deciden las reglas del rally y lo dudoso va a pendientes. Un barrido ligero (4 cuadros/s) del resto del video lista las acciones fuertes sin contacto como pendientes («posible acción sin contacto»), nunca como automáticas | Lo de arriba; sin pose funciona solo con los detectores y lo avisa |
+
+VolleyballAnalytics (motor importado, sin clase de defensa) y lo que cambió en el combinado: ver [VISION-VOLLEYBALL-ANALYTICS.md](VISION-VOLLEYBALL-ANALYTICS.md).
 
 **Contactos.** Un toque cambia la velocidad del balón de golpe; la gravedad, poco a poco.
 - Se ajusta la velocidad antes y después de cada posición del balón (±0,13 s).

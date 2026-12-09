@@ -149,7 +149,7 @@ export class VisionManager {
       this.port = await freePort();
       const child = spawn(py, ['-m', 'borregos_vision', '--data-dir', this.root, '--port', String(this.port), '--videos-dir', this.videosDir], {
         cwd: this.root,
-        env: { ...process.env, VISION_TOKEN: this.token, PYTHONPATH: [this.appDir, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1' },
+        env: { ...process.env, VISION_TOKEN: this.token, VISION_UV: process.env.UV || 'uv', PYTHONPATH: [this.appDir, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });

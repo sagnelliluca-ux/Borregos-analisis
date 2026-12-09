@@ -1434,3 +1434,10 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .vp-canvas.picking { pointer-events: auto; cursor: crosshair; }
 .action-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
 .action-tabs button { padding-left: 4px; padding-right: 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Visión → engines imported by hand, several detectors in the combined engine */
+.file-btn { cursor: pointer; display: inline-flex; align-items: center; }
+.engine-card ol.steps { margin: 6px 0 8px 18px; padding: 0; display: grid; gap: 4px; }
+.detector-checks { display: grid; gap: 4px; }
+.detector-checks .check { display: flex; gap: 6px; align-items: baseline; }
+.opinions { display: flex; flex-wrap: wrap; gap: 4px 10px; }

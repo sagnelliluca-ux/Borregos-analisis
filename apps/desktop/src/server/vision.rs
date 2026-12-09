@@ -177,6 +177,14 @@ impl Vision {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.log_file()) { let _ = f.write_all(s.as_bytes()); }
     }
 
+    /// The uv the module was installed with, without downloading anything (for optional components installed by the
+    /// service itself, e.g. transformers for «Estado de juego»).
+    fn uv_known(&self) -> String {
+        if let Some(u) = std::env::var_os("UV") { return u.to_string_lossy().into(); }
+        let exe = self.runtime.join("tools").join("uv.exe");
+        if cfg!(windows) && exe.exists() { exe.to_string_lossy().into() } else { "uv".into() }
+    }
+
     /// uv: UV env var, the copy downloaded before, or (Windows) download it now; elsewhere `uv` on PATH.
     async fn uv(&self) -> Result<String, String> {
         if let Some(u) = std::env::var_os("UV") { return Ok(u.to_string_lossy().into()); }
@@ -321,7 +329,7 @@ impl Vision {
             None => self.app_dir().into_os_string(),
         };
         cmd.args(["-m", "borregos_vision", "--data-dir"]).arg(&self.root).args(["--port", &port.to_string()]).arg("--videos-dir").arg(&self.videos)
-            .current_dir(&self.root).env("VISION_TOKEN", &self.token).env("PYTHONPATH", pythonpath).env("PYTHONUNBUFFERED", "1")
+            .current_dir(&self.root).env("VISION_TOKEN", &self.token).env("VISION_UV", self.uv_known()).env("PYTHONPATH", pythonpath).env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(NO_WINDOW);
@@ -558,7 +566,8 @@ mod tests {
         assert!(REQUIREMENTS.contains("ultralytics==") && REQUIREMENTS.contains("lap"));
         for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py",
                   "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py", "actions/split.py",
-                  "actions/contacts.py", "actions/pose.py", "actions/detector.py", "actions/chain.py", "actions/validation.py"] {
+                  "actions/contacts.py", "actions/pose.py", "actions/detector.py", "actions/chain.py", "actions/validation.py",
+                  "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
         assert!(TOBIO.get_file("services/court_estimator.py").is_some());

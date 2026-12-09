@@ -65,13 +65,16 @@ function BenchTable({ r }: { r: BenchResult }) {
       </div>
       <div className="table-wrap">
         <table className="table table-compact" data-testid="bench-stages">
-          <thead><tr><th>Etapa</th><th className="num">ms</th><th className="num">FPS</th><th className="num">Preparar / inferir / filtrar (ms)</th></tr></thead>
+          <thead><tr><th>Etapa</th><th className="num">ms</th><th className="num">FPS</th><th className="num">Preparar / inferir / filtrar (ms)</th><th className="num">Memoria GPU (pesos · pico)</th></tr></thead>
           <tbody>{r.stages.map((s) => (
-            <tr key={s.key}><td>{s.label}</td><td className="num">{s.ms < 0.1 ? s.ms.toFixed(3) : s.ms.toFixed(1)}</td><td className="num">{s.fps ?? '—'}</td>
-              <td className="num">{s.inferenceMs != null ? `${s.preprocessMs} / ${s.inferenceMs} / ${s.postprocessMs}` : ''}</td></tr>
+            <tr key={s.key} data-testid={`bench-${s.key}`}><td>{s.label}{s.note && <div className="faint">{s.note}</div>}</td>
+              <td className="num">{s.ms < 0.1 ? s.ms.toFixed(3) : s.ms.toFixed(1)}</td><td className="num">{s.fps ?? '—'}</td>
+              <td className="num">{s.inferenceMs != null ? `${s.preprocessMs} / ${s.inferenceMs} / ${s.postprocessMs}` : s.preprocessMs != null ? `${s.preprocessMs.toFixed(1)} / ${s.ms.toFixed(1)} / —` : ''}</td>
+              <td className="num">{s.weightsMb != null ? <>{s.weightsMb} MB · {s.vramPeakMb != null ? `${s.vramPeakMb} MB` : <span className="faint">sin GPU</span>}</> : ''}</td></tr>
           ))}</tbody>
         </table>
       </div>
+      {r.estimates.gameStateMsPerVideoSecond && <div className="faint" data-testid="bench-gamestate-load">Estado de juego: {r.estimates.gameStateMsPerVideoSecond['1']} ms de cómputo por segundo de video con una ventana por segundo; {r.estimates.gameStateMsPerVideoSecond['2']} ms con dos. {!r.gpu.cuda && 'Medido en CPU: no representa tu GPU.'}</div>}
       {r.notes.map((n) => <div key={n} className="faint">{n}</div>)}
       <div className="faint">En vivo las etapas corren en hilos paralelos: la más lenta fija los FPS y la suma da el retraso. Es una estimación; el panel En vivo medirá los valores reales.</div>
     </div>

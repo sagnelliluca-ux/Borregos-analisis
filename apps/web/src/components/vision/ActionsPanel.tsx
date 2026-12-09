@@ -31,7 +31,14 @@ export function ActionsPanel({ canEdit }: { canEdit: boolean }) {
   const label = (id: string) => vids.data?.videos.find((v) => v.id === id)?.label ?? id.slice(0, 8);
   const counts = ex.data?.counts ?? s.counts;
   const vv = s.engines.find((e) => e.key === 'vv-original')!;
+  const va = s.engines.find((e) => e.key === 'va-actions');
   const pose = s.engines.find((e) => e.key === 'pose')!;
+  const blocked = job?.status === 'error' && job.error?.code === 'drive_blocked' ? job.params?.key as string : null;
+  const importZip = (key: string, file: File) => run(async () => {
+    const r = await actionsApi.importEngine(key, file);
+    if (r.result.evalJob) setJobId(r.result.evalJob.id);
+    return r;
+  });
   const missingPose = (ex.data?.examples ?? []).filter((e) => !e.hasPose).length;
   const evalCards = [...s.engines.filter((e) => e.present), ...s.own].filter((e) => e.evals?.['mis-videos']);
 
@@ -43,27 +50,30 @@ export function ActionsPanel({ canEdit }: { canEdit: boolean }) {
       <section className="panel" data-testid="engines">
         <div className="panel-head"><h2>Motores de acciones</h2></div>
         <div className="panel-body stack">
-          <p className="faint">En el reproductor de la Videoteca eliges el motor: <b>Detector</b> (VolleyVision o tu versión), <b>Prototipos de pose</b> (compara la pose del jugador con tus ejemplos)
-            o <b>Combinado</b> (los contactos con el balón disparan; detector y pose opinan; las reglas del rally deciden y lo dudoso va a pendientes).</p>
+          <p className="faint">En el reproductor de la Videoteca eliges el motor: <b>Detector</b> (uno: VolleyVision, VolleyballAnalytics o tu versión), <b>Prototipos de pose</b> (compara la pose del jugador con tus ejemplos)
+            o <b>Combinado</b> (los contactos con el balón disparan; los detectores que elijas y la pose opinan; si no coinciden deciden las reglas del rally y lo que siga dudoso va a pendientes).</p>
           <div className="engine-grid">
             <EngineCardView e={vv} canEdit={canEdit} onDownload={() => run(() => actionsApi.download('vv-original'))} busy={!!s.jobs['engine-download']} />
+            {va && <EngineCardView e={va} canEdit={canEdit} onDownload={() => run(() => actionsApi.download('va-actions'))} busy={!!s.jobs['engine-download']}
+              blocked={blocked === 'va-actions'} onImport={(f) => importZip('va-actions', f)} />}
             <EngineCardView e={pose} canEdit={canEdit} onDownload={() => run(() => actionsApi.download('pose'))} busy={!!s.jobs['engine-download']} />
           </div>
         </div>
         {s.own.length > 0 && (
           <div className="table-wrap">
             <table className="table table-compact" data-testid="action-versions">
-              <thead><tr><th>Tus versiones de Acciones</th><th>Modelo</th><th className="num">mAP50 (dataset)</th><th className="num">mAP50 en tus videos</th><th className="num">Defensa en tus videos (P / R)</th><th /></tr></thead>
+              <thead><tr><th>Versiones de Acciones</th><th>Modelo</th><th className="num">mAP50 (dataset)</th><th className="num">mAP50 en tus videos</th><th className="num">Defensa en tus videos (P / R)</th><th /></tr></thead>
               <tbody>{s.own.map((v) => {
                 const mine = v.evals?.['mis-videos'];
                 const d = mine?.perClass?.defense;
                 return (
-                  <tr key={v.key} className={v.active ? 'row-selected' : ''}>
-                    <td><b>{v.label}</b> {v.active && <span className="badge badge-success">Activa</span>}<div className="faint">{v.createdAt ? new Date(v.createdAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : ''}</div></td>
+                  <tr key={v.key} className={v.active ? 'row-selected' : ''} data-testid={`version-${v.key}`}>
+                    <td><b>{v.label}</b> {v.active && <span className="badge badge-success">Activa</span>} {v.origin && <span className="badge">Importado</span>}
+                      <div className="faint">{v.createdAt ? new Date(v.createdAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : ''}{v.origin ? ' · no entrenado en tu equipo' : ''}</div></td>
                     <td>{v.model} · {v.imgsz} px</td>
-                    <td className="num">{fmt3(v.metrics?.map50)}</td>
+                    <td className="num">{v.metrics ? fmt3(v.metrics.map50) : v.authorMetrics ? <span className="faint" title={v.authorMetrics.note}>{fmt3(v.authorMetrics.map50)} (autor{v.authorMetrics.leaked ? ', con fuga' : ''})</span> : '—'}</td>
                     <td className="num"><b>{mine ? fmt3(mine.metrics?.map50) : '—'}</b>{mine?.frames ? <span className="faint"> · {mine.frames} fot.</span> : null}</td>
-                    <td className="num">{d ? `${fmt3(d.precision)} / ${fmt3(d.recall)}` : '—'}</td>
+                    <td className="num">{d ? `${fmt3(d.precision)} / ${fmt3(d.recall)}` : '—'}{v.partial?.defense && <div className="faint">solo recepción</div>}</td>
                     <td className="row-actions">
                       {canEdit && !v.active && <button className="btn btn-sm" onClick={() => run(() => visionApi.activate(v.key.split(':')[1]!, 'acciones'))}>Activar</button>}
                       {canEdit && <RowMenu label="Más acciones" items={[{ label: 'Eliminar', danger: true, hidden: v.active,
@@ -147,20 +157,46 @@ export function ActionsPanel({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function EngineCardView({ e, canEdit, onDownload, busy }: { e: EngineCard; canEdit: boolean; onDownload: () => void; busy: boolean }) {
+const MB = (b?: number | null) => (b == null ? '—' : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
+
+function EngineCardView({ e, canEdit, onDownload, busy, blocked, onImport }: {
+  e: EngineCard; canEdit: boolean; onDownload: () => void; busy: boolean; blocked?: boolean; onImport?: (f: File) => void;
+}) {
   const mine = e.evals?.['mis-videos'];
+  const ours = e.classMap ? Object.entries(e.classMap).map(([theirs, k]) => `${ACTION_LABEL[k as ActionKey].replace(/ \/.*$/, '').toLowerCase()}${theirs !== k ? ` («${theirs}»)` : ''}`) : null;
   return (
     <div className="engine-card" data-testid={`engine-${e.key}`}>
-      <div className="engine-head"><b>{e.label}</b>{e.present ? <span className="badge badge-success">Descargado</span> : <span className="badge">Sin descargar</span>}</div>
+      <div className="engine-head"><b>{e.label}</b>{e.present ? <span className="badge badge-success">{e.how === 'importación manual' ? 'Importado' : 'Descargado'}</span> : <span className="badge">Sin descargar</span>}</div>
       <div className="faint">{e.model}</div>
-      {!e.present && canEdit && <button className="btn btn-sm btn-primary" disabled={busy} onClick={onDownload} data-testid={`download-${e.key}`}>Descargar ({e.mb} MB)</button>}
+      {!e.present && canEdit && <button className="btn btn-sm btn-primary" disabled={busy} onClick={onDownload} data-testid={`download-${e.key}`}>
+        {e.zip ? `Descargar (${String(e.zip.transferMb).replace('.', ',')} MB de un ZIP de ${Math.round(e.zip.zipBytes / 1e6)} MB)` : `Descargar (${e.mb} MB)`}</button>}
+      {e.zip && canEdit && onImport && (
+        <details className="engine-limits" open={blocked} data-testid={`manual-${e.key}`}>
+          <summary>{blocked ? 'Google Drive no dejó descargarlo: impórtalo a mano' : 'Si Google Drive no deja descargarlo'}</summary>
+          <ol className="steps">
+            <li>Abre <a className="link" href={e.zip.page} target="_blank" rel="noreferrer">el archivo en Google Drive</a> en tu navegador.</li>
+            <li>Pulsa «Descargar» (y «Descargar de todos modos» si avisa que no pudo analizarlo). Es <b>{e.zip.name}</b>, {Math.round(e.zip.zipBytes / 1e6)} MB.</li>
+            <li>Elígelo aquí: la app saca solo el modelo, comprueba su tamaño, su CRC-32 y su SHA-256, y lo registra igual que la descarga automática.</li>
+          </ol>
+          <label className="btn btn-sm btn-tinted file-btn">Importar ZIP descargado
+            <input type="file" accept=".zip,.pt" hidden data-testid={`import-${e.key}`} onChange={(x) => { const f = x.target.files?.[0]; if (f) onImport(f); x.target.value = ''; }} /></label>
+        </details>
+      )}
       <dl className="engine-facts">
+        {ours && <div><dt>Clases</dt><dd>{ours.join(', ')}{e.aux && Object.keys(e.aux).length > 0 && <div className="faint">«{Object.keys(e.aux).join('», «')}»: {Object.values(e.aux)[0]}</div>}
+          {e.partial?.defense && <div className="text-warning" data-testid={`partial-${e.key}`}>Sin defensa: {e.partial.defense}</div>}</dd></div>}
         <div><dt>Licencia</dt><dd><b>{e.license.name}</b><div className="faint">{e.license.text}</div></dd></div>
         {e.source && <div><dt>Fuente</dt><dd><a className="link" href={e.source.repo} target="_blank" rel="noreferrer">{e.source.repo.replace('https://github.com/', '')}</a>
           {e.source.commit && <span className="faint"> · commit {e.source.commit.slice(0, 7)}</span>}{e.source.release && <span className="faint"> · {e.source.release} / {e.source.asset}</span>}
-          <div className="faint">{e.source.author}</div></dd></div>}
-        <div><dt>SHA-256</dt><dd className="mono-sm">{e.sha256 ? <>fijo {e.sha256.slice(0, 16)}…</> : 'sin SHA publicado'}{e.sha256Found && <div className="faint">en tu equipo: {e.sha256Found.slice(0, 16)}… {e.sha256 && e.sha256 === e.sha256Found ? '✓ coincide' : ''}</div>}</dd></div>
-        {e.authorMetrics && <div><dt>Según el autor</dt><dd>mAP50 {fmt3(e.authorMetrics.map50)} · P {fmt3(e.authorMetrics.precision)} · R {fmt3(e.authorMetrics.recall)}<div className="faint">{e.authorMetrics.note}</div></dd></div>}
+          {e.source.drive && <div className="faint">Google Drive · {e.source.drive.file} → solo {e.source.drive.member.split('/').slice(-2).join('/')}</div>}
+          <div className="faint">{e.source.author}{e.source.trainedAt ? ` · entrenado ${e.source.trainedAt}` : ''}</div>
+          {e.source.data && <div className="faint">Datos: {e.source.data}</div>}</dd></div>}
+        <div><dt>SHA-256</dt><dd className="mono-sm">{e.sha256 ? <>fijo {e.sha256.slice(0, 16)}…</> : 'sin SHA publicado'}{e.sha256Found && <div className="faint">en tu equipo: {e.sha256Found.slice(0, 16)}… {e.sha256 && e.sha256 === e.sha256Found ? '✓ coincide' : ''}</div>}
+          {e.zip && <div className="faint">tamaño {e.zip.size.toLocaleString('es-MX')} bytes y CRC-32 {e.zip.crc32} comprobados{e.present && e.transferred ? ` · transferidos ${MB(e.transferred)}` : ''}</div>}</dd></div>
+        {e.version && <div><dt>Versión</dt><dd data-testid={`engine-version-${e.key}`}>Registrado como <b>{e.version.id}</b> de la familia Acciones · {e.version.active ? 'activa' : 'no activa (actívala abajo si quieres que sea la predeterminada)'}</dd></div>}
+        {e.authorMetrics && <div><dt>Según el autor</dt><dd>mAP50 {fmt3(e.authorMetrics.map50)} · P {fmt3(e.authorMetrics.precision)} · R {fmt3(e.authorMetrics.recall)}
+          {e.authorMetrics.leaked && <span className="badge badge-warning"> no cuenta</span>}<div className="faint">{e.authorMetrics.note}</div></dd></div>}
+        {e.unvalidated != null && e.unvalidated < 1 && !mine && <div><dt>Confianza</dt><dd>×{String(e.unvalidated).replace('.', ',')} hasta que lo evalúes en tus videos (más pendientes, menos automáticas).</dd></div>}
         <div><dt>En tus videos</dt><dd>{mine ? (mine.kind === 'pose' ? <>acierto <b>{fmt3(mine.accuracy)}</b> en {mine.examples} ejemplos</> : <>mAP50 <b>{fmt3(mine.metrics?.map50)}</b> · recall {fmt3(mine.metrics?.recall)} en {mine.frames} fotogramas</>) : <span className="faint">sin evaluar</span>}</dd></div>
       </dl>
       {e.limits?.length ? <details className="engine-limits"><summary>Límites conocidos</summary><ul>{e.limits.map((l) => <li key={l}>{l}</li>)}</ul></details> : null}

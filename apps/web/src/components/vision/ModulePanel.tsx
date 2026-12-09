@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { visionApi, type ModuleStatus, type ServiceStatus } from '../../lib/vision';
 import { JobLine, Progress, useJobWatch, VisionAlert } from './common';
 import { BenchPanel } from './BenchPanel';
+import { ComponentsPanel } from './ComponentsPanel';
 
 const STEP_ICON = { pending: '○', running: '◐', done: '✓', error: '✕' } as const;
 
@@ -71,6 +72,8 @@ export function ModulePanel({ module: m, status, canEdit, onChanged }: { module:
           )}
         </div>
       </section>
+
+      {status && <ComponentsPanel canEdit={canEdit} />}
 
       {status && <BenchPanel canEdit={canEdit} hasModel={!!status.active} />}
 
