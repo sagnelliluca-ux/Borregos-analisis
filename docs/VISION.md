@@ -293,6 +293,20 @@ Clip de transmisión de 25 s (1280×720, 29 fps), calibración automática revis
 | Colores | 2 grupos de 18; el árbitro (gris) y dos más quedan como «color distinto»; **1 jugador rojo (#21) cayó en el grupo azul** (recorte con mucho fondo gris): el color solo propone el equipo |
 | Dobles | Dos veces el mismo número en dos seguimientos que se solapan 1–1,5 s (16: #54 y #94; 21: #60 y #71). Como el mismo jugador no puede estar en dos seguimientos a la vez, el segundo se rechaza con un mensaje: revisa cuál es |
 
+**Visión en vivo (fase E), mismo clip «grabado» en tiempo real** (convertido a WebM como lo graba el navegador y
+escrito en bloques de 0,5 s mientras la sesión lo lee), en CPU:
+
+| Medida | Resultado |
+|---|---|
+| Carga de modelos | 14 s si se cargan al empezar a grabar (esos primeros segundos se perdían) → **6 s al encender, antes de grabar** (precarga) |
+| Costo por segundo en juego | 7,7 s en CPU (VideoMAE 0,96 s + balón 64 ms y jugadores 167 ms por fotograma + acciones 0,6 s por toque): **4,6 fps** de proceso; el vivo necesita 30. En esta CPU no alcanza: con el límite de 4 s se saltaron 15 de 25 s |
+| Compuerta | 8 de 25 s fueron «sin juego» y no pasaron por los modelos pesados (cuesta solo VideoMAE) |
+| Estado de juego en vivo | Los mismos tramos que el análisis guardado (sin juego 0–2 s, saque 2–5, juego 5–10, sin juego 10–19, saque 19–20, juego 20–25) |
+| Toques y acciones (procesando todo) | 20 candidatos; los de siempre salen igual que en la Videoteca: saque 5,17 s, bloqueo 8,73 s, saque 20,27 s, recepción 21,17 s, colocación 22,57 s |
+| Retraso | De la cámara al servicio, 0,5–1,5 s (bloques de 0,5 s y FFmpeg) más ~1 s de la ventana de estado de juego más el proceso |
+
+**Los 25+ FPS no se pueden medir aquí**: hacen falta las cifras de tu GPU («Medir rendimiento» en Visión → Modelos).
+
 Esto **no** es la precisión por acción ni la del estado de juego: falta tu conjunto de validación etiquetado a mano.
 Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de balón en tus videos y «Dónde falla».
 
@@ -300,11 +314,11 @@ Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de b
 
 | Prueba | Resultado |
 |---|---|
-| Servicio Python (`pytest`), con «Jugadores» (lectura y voto por seguimiento, recortes, colores, confirmar / descartar / «no es el mismo», conflicto del mismo jugador a la vez, sugerencia de continuación, traslado al reanalizar, borrado) y el registro de aceptación (respaldo obligatorio, un lote a la vez, deshacer solo el último, saltos): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 40 ✔ |
-| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV); aceptación (ganador deducido, operaciones de un rally, calificación que termina el rally, pendientes y lados, lote con umbral y fin de set, rally siguiente, posición exacta en el video, «sin calificar» fuera de intentos; jugador solo si su equipo es el del lado, también en el lote) | 108 ✔ |
-| Contrato de la API contra **Node y Rust**, con `extras.auto` (válido, clave extra, confianza, revisión, origen, lote, ms) | 85 ✔ en ambos (fase C; la fase D no cambia las operaciones del partido) |
-| API Node (`vitest`), incluido el reenvío al servicio Python real (estado del stack, importación multipart, propiedad por organización, errores con su forma) | 35 ✔ |
-| Servidor Rust (`cargo test`): código embebido completo (con `players/` y la aceptación) y sin los archivos eliminados | ✔ |
+| Servicio Python (`pytest`), con la visión en vivo (grabación que crece leída con FFmpeg, compuerta del estado de juego, toque → candidato, eventos, una cámara a la vez, cola de GPU en espera, precarga, rallies partidos por saltos), «Jugadores» (lectura y voto por seguimiento, recortes, colores, confirmar / descartar / «no es el mismo», conflicto del mismo jugador a la vez, sugerencia de continuación, traslado al reanalizar, borrado) y el registro de aceptación (respaldo obligatorio, un lote a la vez, deshacer solo el último, saltos): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 43 ✔ |
+| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV); aceptación (ganador deducido, operaciones de un rally, calificación que termina el rally, pendientes y lados, lote con umbral y fin de set, rally siguiente, posición exacta en el video, «sin calificar» fuera de intentos; jugador solo si su equipo es el del lado, también en el lote; en vivo: cadena por eventos con huecos detectados, sugerencias con equipo por el lado del saque y jugador por número, sin duplicar lo registrado) | 111 ✔ |
+| Contrato de la API contra **Node y Rust**, con `extras.auto` (válido, clave extra, confianza, revisión, origen, lote, ms) y la visión en vivo (apagada de inicio, encender / apagar, campos y cámara no válidos) | 90 ✔ en ambos |
+| API Node (`vitest`), incluido el reenvío al servicio Python real (estado del stack, importación multipart, propiedad por organización, errores con su forma) y la visión en vivo del servidor (precarga, sesión con la grabación, una cámara, eventos en orden, fin antes del remux) | 37 ✔ |
+| Servidor Rust (`cargo test`): código embebido completo (con `players/`, `livevision/` y la aceptación) y sin los archivos eliminados; estado de la visión en vivo | 5 ✔ |
 | E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), aceptación en el partido (lados indicados a mano, inicio de set, punto, `extras.auto`, informe con «sin calificar», deshacer con anulaciones, lote apagado de inicio y su motivo de parada, saltar y recuperar), **jugadores** (ficha de EasyOCR con licencia y origen, «Leer números y colores» sin identificar a nadie, color → equipo, confirmar una lectura con la plantilla, «Elegir tocando en el video» y asignar desde la plantilla, mismo jugador a la vez rechazado, la aceptación escribe al jugador con su lado, nombre en la lista de acciones), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
 
 La e2e encontró un error anterior a esta fase: con el zoom de la interfaz (tipografía ampliada), tocar a un jugador
