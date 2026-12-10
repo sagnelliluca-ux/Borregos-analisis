@@ -35,6 +35,68 @@ DEFAULTS = {"batch": 8, "roi": True, "roiSize": 384, "conf": 0.1, "ballStartConf
             "gameState": True, "gsBatch": 4}
 
 
+class FrameProcessor:
+    """Ball and players of a batch of frames (shared by the analysis of a stored video and the live mode):
+    - the ball: the ball model on the full frame; when the Kalman predicts the ball and the full frame misses it, the
+      model looks again in a crop around the prediction at native resolution (ROI);
+    - the players: the person model through ByteTrack; with a calibration, only the persons whose feet are on the
+      court (plus a margin for the zones behind the lines) are followed, and their feet get court coordinates.
+    `process(batch)` → per frame (frame index, ms, ball state, player rows) with rows [track, x1, y1, x2, y2, conf, cx, cy]."""
+
+    def __init__(self, model, pmodel, w: int, h: int, fps: float, H, q: dict, st: dict):
+        self.model, self.pmodel, self.w, self.h, self.H, self.q, self.st = model, pmodel, w, h, H, q, st
+        self.ball = BallTracker(w, h, float(q["ballStartConf"]), fps)
+        self.players = PlayerTracker(fps, (h, w))
+        for k in ("offCourt", "infer", "players", "roi", "roiCalls", "roiFound", "track"):
+            st.setdefault(k, 0)
+
+    def process(self, batch: list[tuple[int, int, np.ndarray]]) -> list[tuple[int, int, tuple | None, list[list]]]:
+        q, st, w, h, H = self.q, self.st, self.w, self.h, self.H
+        t0 = time.perf_counter()
+        imgs = [b[2] for b in batch]
+        dets, _ = runtime.predict(self.model, imgs, imgsz=q["imgsz"] or self.model.imgsz, conf=q["conf"], classes=[BALL])
+        st["infer"] += time.perf_counter() - t0
+        t0 = time.perf_counter()
+        pdets, _ = runtime.predict(self.pmodel, imgs, conf=min(float(q["playerConf"]), 0.25), classes=[PLAYER])
+        st["players"] += time.perf_counter() - t0
+        out = []
+        for (i, ms, img), (xyxy, cf, cl), (pxy, pcf, pcl) in zip(batch, dets, pdets):
+            t1 = time.perf_counter()
+            pred = self.ball.predicted()
+            cands = candidates(xyxy[cl == BALL], cf[cl == BALL], "det")
+            if q["roi"] and pred is not None and not self.ball.near(cands):
+                box = self.ball.roi_box(int(q["roiSize"]))
+                if box:
+                    x1, y1, x2, y2 = box
+                    t2 = time.perf_counter()
+                    [(rx, rc, _)], _ = runtime.predict(self.model, [img[y1:y2, x1:x2]], imgsz=int(q["roiSize"]), conf=q["conf"], classes=[BALL])
+                    st["roi"] += time.perf_counter() - t2
+                    st["roiCalls"] += 1
+                    roi_c = candidates(rx, rc, "roi", (x1, y1))
+                    if self.ball.near(roi_c):
+                        st["roiFound"] += 1
+                    cands += roi_c
+            state = self.ball.update(cands)
+            pm = (pcl == PLAYER) & (pcf >= q["playerConf"])
+            pxy_, pcf_ = pxy[pm], pcf[pm]
+            if H is not None and len(pxy_):
+                # A generic person model also sees referees, bench and crowd: with a calibration, only the persons
+                # whose feet are on the court (plus a margin for the zones behind the lines) are followed.
+                on = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for b in pxy_]))
+                keep = (on[:, 0] >= -COURT_MARGIN[0]) & (on[:, 0] <= 9 + COURT_MARGIN[0]) & (on[:, 1] >= -COURT_MARGIN[1]) & (on[:, 1] <= 18 + COURT_MARGIN[1])
+                st["offCourt"] += int((~keep).sum())
+                pxy_, pcf_ = pxy_[keep], pcf_[keep]
+            tracks = self.players.update(i, pxy_, pcf_)
+            feet = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for _, b, _ in tracks])) if H is not None and tracks else None
+            prow = []
+            for k, (tid, b, s) in enumerate(tracks):
+                court = [round(float(feet[k][0]), 2), round(float(feet[k][1]), 2)] if feet is not None else [None, None]
+                prow.append([tid, round(float(b[0]) / w, 5), round(float(b[1]) / h, 5), round(float(b[2]) / w, 5), round(float(b[3]) / h, 5), round(s, 3), *court])
+            st["track"] += time.perf_counter() - t1
+            out.append((i, ms, state, prow))
+        return out
+
+
 def _decoder(path: str, q: "queue.Queue", stop: threading.Event, stats: dict) -> None:
     cap = cv2.VideoCapture(path)
     i = 0
@@ -94,8 +156,8 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
             st["gs"] += time.perf_counter() - t
             st["gsWindows"] += len(chunk)
     dec = threading.Thread(target=_decoder, args=(str(path), q, stop, st), daemon=True)
-    ball = BallTracker(w, h, float(q_["ballStartConf"]), fps)
-    players = PlayerTracker(fps, (h, w))
+    fp = FrameProcessor(model, pmodel, w, h, fps, H, q_, st)
+    ball, players = fp.ball, fp.players
     balls: list[tuple | None] = []
     n_players = 0
     frames_with_players = 0
@@ -116,13 +178,6 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
                 break
             if ctx.cancelled():
                 raise Cancelled()
-            t0 = time.perf_counter()
-            imgs = [b[2] for b in batch]
-            dets, _ = runtime.predict(model, imgs, imgsz=q_["imgsz"] or model.imgsz, conf=q_["conf"], classes=[BALL])
-            st["infer"] += time.perf_counter() - t0
-            t0 = time.perf_counter()
-            pdets, _ = runtime.predict(pmodel, imgs, conf=min(float(q_["playerConf"]), 0.25), classes=[PLAYER])
-            st["players"] += time.perf_counter() - t0
             if gs_model is not None:
                 for i, ms, img in batch:
                     k, j = divmod(i, win)
@@ -133,42 +188,10 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
                     if j == win - 1:
                         gs_ready.append((k, win))
                 classify_ready()
-            for (i, ms, img), (xyxy, cf, cl), (pxy, pcf, pcl) in zip(batch, dets, pdets):
-                t1 = time.perf_counter()
-                pred = ball.predicted()
-                cands = candidates(xyxy[cl == BALL], cf[cl == BALL], "det")
-                if q_["roi"] and pred is not None and not ball.near(cands):
-                    box = ball.roi_box(int(q_["roiSize"]))
-                    if box:
-                        x1, y1, x2, y2 = box
-                        t2 = time.perf_counter()
-                        [(rx, rc, _)], _ = runtime.predict(model, [img[y1:y2, x1:x2]], imgsz=int(q_["roiSize"]), conf=q_["conf"], classes=[BALL])
-                        st["roi"] += time.perf_counter() - t2
-                        st["roiCalls"] += 1
-                        roi_c = candidates(rx, rc, "roi", (x1, y1))
-                        if ball.near(roi_c):
-                            st["roiFound"] += 1
-                        cands += roi_c
-                state = ball.update(cands)
+            for i, ms, state, prow in fp.process(batch):
                 balls.append(state)
-                pm = (pcl == PLAYER) & (pcf >= q_["playerConf"])
-                pxy_, pcf_ = pxy[pm], pcf[pm]
-                if H is not None and len(pxy_):
-                    # A generic person model also sees referees, bench and crowd: with a calibration, only the persons
-                    # whose feet are on the court (plus a margin for the zones behind the lines) are followed.
-                    on = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for b in pxy_]))
-                    keep = (on[:, 0] >= -COURT_MARGIN[0]) & (on[:, 0] <= 9 + COURT_MARGIN[0]) & (on[:, 1] >= -COURT_MARGIN[1]) & (on[:, 1] <= 18 + COURT_MARGIN[1])
-                    st["offCourt"] += int((~keep).sum())
-                    pxy_, pcf_ = pxy_[keep], pcf_[keep]
-                tracks = players.update(i, pxy_, pcf_)
-                feet = calibration.to_court(H, np.array([[(b[0] + b[2]) / 2, b[3]] for _, b, _ in tracks])) if H is not None and tracks else None
-                prow = []
-                for k, (tid, b, s) in enumerate(tracks):
-                    court = [round(float(feet[k][0]), 2), round(float(feet[k][1]), 2)] if feet is not None else [None, None]
-                    prow.append([tid, round(float(b[0]) / w, 5), round(float(b[1]) / h, 5), round(float(b[2]) / w, 5), round(float(b[3]) / h, 5), round(s, 3), *court])
                 n_players += len(prow)
                 frames_with_players += 1 if prow else 0
-                st["track"] += time.perf_counter() - t1
                 t3 = time.perf_counter()
                 writer.add(i, ms, _ball_row(state, w, h), prow)
                 st["write"] += time.perf_counter() - t3

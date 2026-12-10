@@ -1,8 +1,8 @@
 """Whether «En vivo» is using the GPU. The live mode keeps <data>/envivo.json fresh (a heartbeat every few seconds)
 while it runs; a heartbeat older than 15 s means it ended or crashed. No training starts while it is active.
 
-The live mode (phase 5) is what will write the heartbeat (`set_active`): until it exists nothing marks the module
-as live, so this check never blocks today.
+«Visión en vivo» (livevision/) writes the heartbeat while a session runs: no training starts and the GPU queue
+waits until it ends.
 """
 from __future__ import annotations
 

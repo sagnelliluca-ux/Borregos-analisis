@@ -162,6 +162,50 @@ def dig_by(c: dict, infos: dict[str, dict]) -> list[str]:
             if d and d.get("defense", 0.0) >= OPINION_MIN and "defense" not in (infos[k].get("partial") or {})]
 
 
+def finish_candidate(c: dict, cid: str, *, rel: dict, fac: dict, partial: dict, view: str, mode: str, in_play: bool,
+                     infos: dict, det_keys: list[str]) -> dict:
+    """A contact or detector event → a candidate of chain.json: its id, raw and adjusted scores, and the flags that
+    send it to pending. Shared by the job (a whole video) and the live mode (one contact at a time).
+
+    Each engine's opinion is lowered by its own factors before fusing: an action only one engine saw carries that
+    engine's reliability (e.g. ×0.8 for an imported engine not yet validated on your videos), not the average."""
+    c["id"] = cid
+    c.setdefault("det", None)
+    flags = list(c.pop("preFlags", []))
+    raw = fuse(c.get("det")) if c["kind"] != "sin-jugador" else None
+    c["raw"] = raw
+    if raw:
+        dets = c.get("dets") or ({det_keys[0]: c["det"]} if c.get("det") and det_keys else {})
+        det_adj = fuse_detectors({k_: ({a_: v * fac[k_][a_] for a_, v in d.items()} if d else d) for k_, d in dets.items()}, partial) if dets else None
+        adj = fuse(det_adj) or {}
+        c["scores"] = {a_: round(adj.get(a_, 0.0) * rel["view"], 4) for a_ in raw}
+        top = max(raw, key=raw.get)
+        if rel["perClass"][top] / rel.get("unvalidated", 1.0) < 0.85:  # weak by itself, not only «not validated yet»
+            flags.append("clase débil")
+    else:
+        c["scores"] = None
+    if view == "lateral":
+        flags.append("vista lateral")
+    if mode == "combined" and c["kind"] == "contacto" and c.get("det") is None:
+        flags.append("sin detector")
+    if not in_play:
+        flags.append("fuera de juego")
+    if c.get("sideDoubt"):
+        flags.append("lado dudoso")
+    elif c.get("side") is None and c["kind"] != "sin-jugador":
+        flags.append("lado desconocido")
+    if c.get("runnerUp") and c["runnerUp"]["conf"] >= 0.8 * (c.get("trackConf") or 0):
+        flags.append("dos jugadores cerca")
+    if c["kind"] != "sin-jugador":
+        c["opinions"] = opinions(c, infos)
+        if len({o["class"] for o in c["opinions"]}) > 1:
+            flags.append("motores en desacuerdo")
+        c["digBy"] = dig_by(c, infos)
+    c["flags"] = flags
+    c.pop("i", None)
+    return c
+
+
 def _ball_missing(f: dict | None) -> bool:
     b = (f or {}).get("b")
     return not b or (len(b) > 5 and b[5] == "pred")
@@ -273,46 +317,13 @@ def run(ctx: Ctx, p: Paths, videos_dir: Path) -> dict:
             cands += _no_contact(by, aux, scan, frame_ms, fps / max(1, round(fps / q["scanFps"])), q["noContactMin"], cands, infos)
 
     rel = reliability(p, mode, det_keys, view)
-    # Each engine's opinion is lowered by its own factors before fusing: an action only one engine saw carries
-    # that engine's reliability (e.g. ×0.8 for an imported engine not yet validated on your videos), not the average.
     fac = {k: _engine_factors(p, k)[0] for k in det_keys}
     out_of_play: list[str] = []
     for k, c in enumerate(cands):
-        c["id"] = f"c{k + 1:04d}"
-        c.setdefault("det", None)
-        flags = list(c.pop("preFlags", []))
-        raw = fuse(c.get("det")) if c["kind"] != "sin-jugador" else None
-        c["raw"] = raw
-        if raw:
-            dets = c.get("dets") or ({det_keys[0]: c["det"]} if c.get("det") and det_keys else {})
-            det_adj = fuse_detectors({k_: ({a_: v * fac[k_][a_] for a_, v in d.items()} if d else d) for k_, d in dets.items()}, partial) if dets else None
-            adj = fuse(det_adj) or {}
-            c["scores"] = {a_: round(adj.get(a_, 0.0) * rel["view"], 4) for a_ in raw}
-            top = max(raw, key=raw.get)
-            if rel["perClass"][top] / rel.get("unvalidated", 1.0) < 0.85:  # weak by itself, not only «not validated yet»
-                flags.append("clase débil")
-        else:
-            c["scores"] = None
-        if view == "lateral":
-            flags.append("vista lateral")
-        if mode == "combined" and c["kind"] == "contacto" and c.get("det") is None:
-            flags.append("sin detector")
-        if not in_play(c["ms"]):
-            flags.append("fuera de juego")
-            out_of_play.append(f"c{k + 1:04d}")
-        if c.get("sideDoubt"):
-            flags.append("lado dudoso")
-        elif c.get("side") is None and c["kind"] != "sin-jugador":
-            flags.append("lado desconocido")
-        if c.get("runnerUp") and c["runnerUp"]["conf"] >= 0.8 * (c.get("trackConf") or 0):
-            flags.append("dos jugadores cerca")
-        if c["kind"] != "sin-jugador":
-            c["opinions"] = opinions(c, infos)
-            if len({o["class"] for o in c["opinions"]}) > 1:
-                flags.append("motores en desacuerdo")
-            c["digBy"] = dig_by(c, infos)
-        c["flags"] = flags
-        c.pop("i", None)
+        finish_candidate(c, f"c{k + 1:04d}", rel=rel, fac=fac, partial=partial, view=view, mode=mode, in_play=in_play(c["ms"]),
+                         infos=infos, det_keys=det_keys)
+        if "fuera de juego" in c["flags"]:
+            out_of_play.append(c["id"])
     cands.sort(key=lambda c: c["ms"])
     in_seq = [c for c in cands if c["kind"] not in ("sin-jugador", "sin-contacto") and c["id"] not in out_of_play]
     if gs and gs.get("rallies"):

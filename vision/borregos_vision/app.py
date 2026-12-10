@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from . import VERSION, components, gpu, library_api, live, stack
 from .actions import api as actions_api
 from .players import api as players_api
+from . import livevision
+from .livevision import api as live_api
 from .errors import VisionError
 from .jobs import Ctx, Jobs
 from .store import Paths
@@ -156,9 +158,13 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
     app.include_router(library_api.router(p, jobs, library))
     app.include_router(actions_api.router(p, jobs, library))
     app.include_router(players_api.router(p, jobs, library))
+    vivo = livevision.Manager(p, library)
+    app.state.vivo = vivo
+    app.include_router(live_api.router(vivo))
 
     @app.on_event("shutdown")
     def _stop():
+        vivo.stop()
         jobs.stop()
 
     return app

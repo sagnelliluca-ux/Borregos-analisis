@@ -15,6 +15,7 @@ import time
 import traceback
 from typing import Callable
 
+from . import live
 from .errors import VisionError, friendly
 from .store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
@@ -157,6 +158,9 @@ class Jobs:
 
     # ───────────── Worker ─────────────
     def _next(self, lane: str) -> dict | None:
+        # While «Visión en vivo» runs, the GPU is the live session's: GPU jobs wait in the queue until it ends.
+        if lane == "gpu" and live.active(self.p):
+            return None
         for j in self.jobs:
             if j["status"] == "queued" and j["lane"] == lane:
                 return j
