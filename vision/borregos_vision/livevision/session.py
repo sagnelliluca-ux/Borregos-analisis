@@ -22,6 +22,7 @@ devices of the match. Nothing is written to the match here.
 from __future__ import annotations
 
 import collections
+import os
 import threading
 import time
 from pathlib import Path
@@ -43,7 +44,8 @@ from .reader import GrowingReader
 
 PLAY = ("service", "play")
 DEFAULTS = {**{k: analyze.DEFAULTS[k] for k in ("batch", "roi", "roiSize", "conf", "ballStartConf", "playerConf", "imgsz")},
-            "fps": 30.0, "maxWidth": 1280, "maxLagMs": 4000, "lookaheadMs": 400, "detConf": 0.25,
+            # How far behind before windows are dropped; VISION_LIVE_MAX_LAG_MS changes it (slow machines, tests).
+            "fps": 30.0, "maxWidth": 1280, "maxLagMs": int(os.environ.get("VISION_LIVE_MAX_LAG_MS") or 4000), "lookaheadMs": 400, "detConf": 0.25,
             "contactThreshold": contacts.THRESHOLD, "ocr": True, "ocrPerWindow": 3}
 LIMITS = {"fps": (5, 60), "maxWidth": (320, 1920), "maxLagMs": (1000, 600_000), "lookaheadMs": (200, 2000), "detConf": (0.01, 0.95),
           "contactThreshold": (0.02, 0.5), "ocrPerWindow": (0, 20), "batch": (1, 32)}
@@ -51,6 +53,42 @@ RECENT_S = 4.0        # ball trajectory kept for the contact search
 IMAGES_S = 1.5        # pictures kept for the action model around a contact (0.5 s before, 0.25 s after)
 DET_WIDTH = 960       # those pictures are kept at this width (the action model works at 640)
 MAX_EVENTS = 20_000
+_READERS: dict[str, "numbers.Reader"] = {}   # EasyOCR, once per weights (loading it takes seconds)
+_READERS_LOCK = threading.Lock()
+
+
+def ocr_reader(p: Paths) -> "numbers.Reader":
+    with _READERS_LOCK:
+        sha = stack.sha_of(p, "numeros")
+        if sha not in _READERS:
+            _READERS.clear()
+            _READERS[sha] = numbers.Reader(p)
+        return _READERS[sha]
+
+
+def warm(p: Paths, ocr: bool = True) -> dict:
+    """Loads the models of a live session ahead (they stay in memory): switching live vision on before the set means
+    the first seconds of the recording are not spent loading. Returns what was loaded and how long it took."""
+    from ..pipeline import runtime
+
+    t0 = time.time()
+    done, notes = [], []
+    for key in ("balon", "jugadores"):
+        runtime.load(p, key)
+        done.append(key)
+    if stack.present(p, "estado") and gamestate.available():
+        gamestate.load(p)
+        done.append("estado")
+    if engines.available(p):
+        engines.load_detector(p, engines.KEY)
+        done.append("acciones")
+    if ocr and stack.present(p, "numeros") and components.installed("numeros"):
+        try:
+            ocr_reader(p)
+            done.append("numeros")
+        except VisionError as e:
+            notes.append(e.message)
+    return {"loaded": done, "notes": notes, "seconds": round(time.time() - t0, 1)}
 
 
 def options(body: dict | None) -> dict:
@@ -169,7 +207,7 @@ class Session:
         self.ocr = None
         if self.q["ocr"] and self.q["ocrPerWindow"] > 0 and stack.present(p, "numeros") and components.installed("numeros"):
             try:
-                self.ocr = numbers.Reader(p)
+                self.ocr = ocr_reader(p)
                 models["numeros"] = {"sha256": self.ocr.sha}
             except VisionError as e:
                 notes.append(f"Números de camiseta: {e.message}")
@@ -413,13 +451,29 @@ class Session:
     def _update_rallies(self) -> None:
         in_seq = [c for c in self.cands if c["kind"] not in ("sin-jugador", "sin-contacto") and "fuera de juego" not in c["flags"]]
         if self.windows:
-            summ = gs_seg.summarize(self.windows)
-            open_last = bool(summ["segments"]) and summ["segments"][-1]["state"] != "no-play"
+            # Windows dropped for being late leave holes: a rally never spans one (each stretch of consecutive
+            # windows is summarised on its own, and a rally cut by a hole says so).
+            runs: list[list[dict]] = []
+            for w in self.windows:
+                if runs and w["startMs"] - runs[-1][-1]["endMs"] <= 100:
+                    runs[-1].append(w)
+                else:
+                    runs.append([w])
             rallies = []
-            for k, r in enumerate(summ["rallies"]):
-                ids = [c["id"] for c in in_seq if r["startMs"] - 300 <= c["ms"] <= r["endMs"] + 300]
-                flags = list(r.get("flags") or []) + (["en curso"] if open_last and k == len(summ["rallies"]) - 1 else [])
-                rallies.append({"startMs": r["startMs"], "endMs": r["endMs"], "serviceMs": r.get("serviceMs"), "flags": flags, "ids": ids})
+            for n, run in enumerate(runs):
+                summ = gs_seg.summarize(run)
+                last_run = n == len(runs) - 1
+                open_last = last_run and bool(summ["segments"]) and summ["segments"][-1]["state"] != "no-play"
+                for k, r in enumerate(summ["rallies"]):
+                    ids = [c["id"] for c in in_seq if r["startMs"] - 300 <= c["ms"] <= r["endMs"] + 300]
+                    flags = list(r.get("flags") or [])
+                    if open_last and k == len(summ["rallies"]) - 1:
+                        flags.append("en curso")
+                    elif r["endMs"] >= run[-1]["endMs"] and not last_run:
+                        flags.append("cortado por retraso")
+                    if n > 0 and r["startMs"] <= run[0]["startMs"] and r.get("serviceMs") is None:
+                        flags.append("cortado por retraso")
+                    rallies.append({"startMs": r["startMs"], "endMs": r["endMs"], "serviceMs": r.get("serviceMs"), "flags": sorted(set(flags)), "ids": ids})
             rallies = [r for r in rallies if r["ids"] or "en curso" in r["flags"]]
         else:
             # Without the game state: touches more than 2.5 s apart start a new rally.

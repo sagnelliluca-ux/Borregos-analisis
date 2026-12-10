@@ -19,6 +19,7 @@ beforeAll(async () => {
       calls.push({ method: req.method!, url: req.url!, body });
       res.setHeader('content-type', 'application/json');
       if (req.headers['x-vision-token'] !== 'tok') { res.statusCode = 401; return res.end('{}'); }
+      if (req.method === 'POST' && req.url === '/live/warm') return res.end(JSON.stringify({ warm: { state: 'loading' } }));
       if (req.method === 'POST' && req.url === '/live/sessions') return res.end(JSON.stringify({ session: { state: 'loading', videoId: body.videoId } }));
       if (req.method === 'POST' && req.url?.endsWith('/end')) { state = 'ended'; return res.end(JSON.stringify({ session: { state: 'ending' } })); }
       const m = req.url?.match(/^\/live\/sessions\/([^/?]+)\?after=(\d+)$/);
@@ -48,6 +49,7 @@ describe('LiveVision (server side of «Visión en vivo»)', () => {
     expect(lv.state('m1')).toMatchObject({ armed: false, videoId: null });
     // Armed with a saved camera: the next recording gets a session, and every device hears about it.
     expect(await lv.arm('m1', true, 'cam-1')).toMatchObject({ armed: true, cameraProfileId: 'cam-1' });
+    expect(calls.at(-1)).toMatchObject({ method: 'POST', url: '/live/warm' });  // the models load as soon as it is on
     await lv.recordingStarted('m1', 'v1');
     expect(calls.at(-1)).toMatchObject({ method: 'POST', url: '/live/sessions', body: { videoId: 'v1', matchId: 'm1', cameraProfileId: 'cam-1' } });
     expect(lv.state('m1').videoId).toBe('v1');

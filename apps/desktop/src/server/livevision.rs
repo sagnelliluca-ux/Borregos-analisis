@@ -42,7 +42,11 @@ impl LiveVision {
         lock(&lv.errors).remove(mid);
         if on {
             lock(&lv.armed).insert(mid.into(), camera);
-            if let Err(e) = s.vision.ensure().await { lock(&lv.errors).insert(mid.into(), e.message.to_string()); }
+            // The models load now (in the background), not when the camera starts recording.
+            match s.vision.ensure().await {
+                Err(e) => { lock(&lv.errors).insert(mid.into(), e.message.to_string()); }
+                Ok(_) => { if let Err(e) = s.vision.call(Method::POST, "/live/warm", None).await { lock(&lv.errors).insert(mid.into(), e); } }
+            }
         } else {
             lock(&lv.armed).remove(mid);
             let running = lock(&lv.sessions).get(mid).filter(|r| !r.done).map(|r| r.video_id.clone());

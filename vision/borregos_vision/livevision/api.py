@@ -16,6 +16,14 @@ def router(m: Manager) -> APIRouter:
     def sessions():
         return {"sessions": m.list()}
 
+    @r.post("/live/warm")
+    def warm():
+        return {"warm": m.warm()}
+
+    @r.get("/live/warm")
+    def warm_state():
+        return {"warm": dict(m.warm_state)}
+
     @r.post("/live/sessions")
     def start(body: dict = Body(...)):
         vid = str(body.get("videoId") or "")

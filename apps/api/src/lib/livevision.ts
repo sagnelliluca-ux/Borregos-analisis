@@ -46,7 +46,8 @@ export class LiveVision {
     this.errors.delete(matchId);
     if (on) {
       this.armed.set(matchId, { cameraProfileId });
-      try { await this.vision.ensure(); } catch (e) { this.errors.set(matchId, (e as Error).message); }
+      // The models load now (in the background), not when the camera starts recording.
+      try { await this.vision.ensure(); await this.call('POST', '/live/warm'); } catch (e) { this.errors.set(matchId, (e as Error).message); }
     } else {
       this.armed.delete(matchId);
       const s = this.sessions.get(matchId);

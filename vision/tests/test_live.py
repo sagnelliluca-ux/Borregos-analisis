@@ -194,6 +194,13 @@ def test_live_gate_skips_no_play_and_drops_when_late(live_lib, tmp_path, monkeyp
     states = iter(["no-play", "no-play", "play", "play"])
     monkeypatch.setattr(gamestate, "load", lambda p_: type("G", (), {"sha256": "e" * 64, "half": False, "device": "cpu",
                         "classify": lambda self, xs: [{"state": (s := next(states)), "conf": 0.9, "probs": {s: 0.9}}]})())
+    # Switched on before the set: the models load ahead, once.
+    assert c.post("/live/warm").json()["warm"]["state"] in ("loading", "ready")
+    deadline = time.time() + 20
+    while time.time() < deadline and c.get("/live/warm").json()["warm"]["state"] == "loading":
+        time.sleep(0.1)
+    w = c.get("/live/warm").json()["warm"]
+    assert w["state"] == "ready" and set(w["loaded"]) >= {"balon", "jugadores", "estado", "acciones"}, w
     assert c.post("/live/sessions", json={"videoId": vid, "params": {"maxLagMs": 600000}}).status_code == 200
     c.post(f"/live/sessions/{vid}/end")
     deadline = time.time() + 60
@@ -203,5 +210,20 @@ def test_live_gate_skips_no_play_and_drops_when_late(live_lib, tmp_path, monkeyp
     assert st["state"] == "ended", st
     assert st["windowsGated"] == 2 and st["windowsPlayed"] == 2 and st["windowsDropped"] == 0
     assert "Sin cámara calibrada" in " ".join(st["notes"])
+
+
+def test_live_rallies_never_span_dropped_windows(tmp_path):
+    """Windows dropped for being late leave a hole: the play before and after it are two rallies, not one."""
+    from borregos_vision.livevision.session import Session
+
+    s = Session.__new__(Session)
+    s.lock, s.events, s.seq, s.cands, s.rallies, s.status = __import__("threading").Lock(), [], 0, [], [], {}
+    s._chain_head = {"engine": {"gameState": {"rallies": 0}}}
+    w = lambda a, st: {"startMs": a * 1000, "endMs": a * 1000 + 1000, "state": st, "conf": 0.9}
+    s.windows = [w(0, "service"), w(1, "play"), w(6, "play"), w(7, "no-play")]  # 2..5 dropped
+    s.cands = [{"id": "v1", "ms": 500, "kind": "contacto", "flags": []}, {"id": "v2", "ms": 6500, "kind": "contacto", "flags": []}]
+    s._update_rallies()
+    assert [(r["startMs"], r["endMs"], r["ids"]) for r in s.rallies] == [(0, 2000, ["v1"]), (6000, 7000, ["v2"])]
+    assert "cortado por retraso" in s.rallies[0]["flags"] and "cortado por retraso" in s.rallies[1]["flags"]
     with pytest.raises(Exception):
         session.options({"maxLagMs": 10})

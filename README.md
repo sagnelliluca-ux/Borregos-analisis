@@ -74,7 +74,8 @@ Vision module (Python service for Visión → Modelos, running the volleyball_an
 [`docs/VISION.md`](docs/VISION.md)): `cd vision && .venv/bin/python -m pytest -q`; its e2e is
 `node e2e/vision-stack.mjs` with the API started with `VISION_PYTHON=<python of that environment>` and the stack
 models in `<DATA_DIR>/vision/models/stack/` (all but «cancha», plus «numeros» with `easyocr==1.7.2` installed in that
-environment for the «Jugadores» steps).
+environment for the «Jugadores» steps). Live vision (phase E): `CAMERA=<clip.y4m> node e2e/vision-live.mjs <url>`,
+same server, started with `VISION_LIVE_MAX_LAG_MS=600000` on a machine without a GPU.
 
 Runs domain unit tests and API integration tests (the latter against the
 `volleyscope_test` database, which is wiped per test file; override with

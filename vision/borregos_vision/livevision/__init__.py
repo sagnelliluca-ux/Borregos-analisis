@@ -13,7 +13,7 @@ from pathlib import Path
 from .. import live
 from ..errors import VisionError
 from ..store import Paths
-from .session import Session
+from .session import Session, warm
 
 KEEP_ENDED = 4
 HEARTBEAT_S = 4.0
@@ -27,6 +27,25 @@ class Manager:
         self._stop = threading.Event()
         self._beat = threading.Thread(target=self._heartbeat, daemon=True, name="vivo-heartbeat")
         self._beat.start()
+        self.warm_state: dict = {"state": "idle"}
+
+    def warm(self) -> dict:
+        """Load the models now, in the background (live vision was switched on: the recording will start soon)."""
+        with self.lock:
+            if self.warm_state.get("state") == "loading":
+                return dict(self.warm_state)
+            self.warm_state = {"state": "loading"}
+
+        def run():
+            try:
+                r = warm(self.p)
+                self.warm_state = {"state": "ready", **r}
+            except VisionError as e:
+                self.warm_state = {"state": "error", "error": {"code": e.code, "message": e.message, "hint": e.hint}}
+            except Exception as e:  # noqa: BLE001
+                self.warm_state = {"state": "error", "error": {"code": "internal", "message": f"{type(e).__name__}: {e}", "hint": None}}
+        threading.Thread(target=run, daemon=True, name="vivo-warm").start()
+        return dict(self.warm_state)
 
     def _heartbeat(self) -> None:
         while not self._stop.wait(HEARTBEAT_S):

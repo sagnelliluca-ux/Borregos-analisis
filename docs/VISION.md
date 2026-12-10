@@ -211,6 +211,42 @@ Debajo de «Aceptar en el partido» (`vision/borregos_vision/players/`, `compone
   (tramo de cada seguimiento). Borrar el análisis los borra.
 - La lectura va en la cola de GPU (con `gpu.ensure_free`) y en CPU si no hay GPU.
 
+## Visión en vivo (fase E)
+
+Mientras se juega, la cámara que **ya graba** el partido (el celular o la cámara del computador) propone al scouter
+las acciones que ve. **Nada se guarda sin el scouter.** (`vision/borregos_vision/livevision/`,
+`apps/api/src/lib/livevision.ts` y `apps/desktop/src/server/livevision.rs`, `packages/domain/src/visionLive.ts`,
+`components/VisionSuggestions.tsx`, `components/VisionLiveCard.tsx`.)
+
+- **Encenderla**: Centro de partido → tarjeta **«Visión en vivo»** (organizador), con la **cámara guardada** que da la
+  calibración (lado de cada equipo, filtro de la cancha; se guarda al calibrar un video en la Videoteca). Sin cámara
+  guardada las sugerencias salen sin equipo. Al encenderla, el módulo **carga los modelos en ese momento**, no
+  cuando empieza la grabación.
+- **De dónde sale el video**: la grabación de la cámara, mientras se sube en bloques de 0,5 s. El servicio la sigue con
+  FFmpeg (el del .exe) a 30 fotogramas por segundo; el reloj es el de la grabación, el mismo que el del video en la
+  Videoteca. Una cámara a la vez: la primera que graba. Al terminar la grabación, la sesión toma lo que falta del
+  archivo **antes** de que el servidor lo reacomode (en Windows un archivo abierto no se puede reemplazar).
+- **La compuerta es el estado de juego**: cada segundo, VideoMAE dice saque / juego / sin juego. Solo los segundos de
+  saque o juego (y el siguiente, para no cortar el final del rally) pasan por balón, jugadores y acciones; «sin juego»
+  se salta. Son las mismas piezas que el análisis de la Videoteca (`FrameProcessor`, `finish_candidate`): los toques se
+  buscan en la trayectoria de los últimos segundos y se dan por buenos 0,4 s después (el ajuste necesita lo que viene
+  tras el toque), se atan al jugador y a su lado, y el modelo de acciones los nombra. Con «Números de camiseta»
+  instalado, también se leen números (unos pocos recortes por segundo) y se votan por seguimiento.
+- **Si la computadora no alcanza el ritmo** (más de 4 s de retraso), se descartan los segundos más viejos en espera y
+  se cuentan («saltados por retraso»): una sugerencia tarde ya no sirve. Un rally nunca une dos tramos separados por un
+  salto (sale «cortado por retraso»). Después se puede analizar el video completo en la Videoteca.
+  `VISION_LIVE_MAX_LAG_MS` cambia ese límite (computadoras lentas, pruebas).
+- **En el controlador** (celular o computador): una tira «Cámara» con el estado (juego / sin juego, fps, retraso) y
+  hasta 3 sugerencias del rally en juego, p. ej. «Saque · BOR · 16 Rossi?». El **equipo** sale del lado de la cancha y
+  de desde qué lado sacó el equipo que saca (el partido sabe quién saca); el **jugador**, del número leído si está en la
+  plantilla de ese equipo. Las dudosas (pendientes en la Videoteca) salen con borde punteado. **Un toque** llena equipo,
+  jugador y acción; el scouter **elige el resultado** y eso guarda la acción, con `extras.auto` «confirmada»
+  («corregida» si cambió la acción). Lo que el scouter ya registró a mano (misma acción y equipo a ±4 s) no se sugiere;
+  × descarta una sugerencia.
+- **Mientras hay una sesión**, el módulo está «en vivo»: no empieza ningún entrenamiento y la cola de GPU (análisis,
+  «Medir rendimiento», números) espera a que termine.
+- Al terminar, `<video>.vision/vivo.json` guarda lo que vio la sesión y la calibración queda en el video.
+
 ## Validación en tus videos
 
 En el reproductor → Acciones activa «Reservado para validación» y etiqueta acciones (pausa en el toque y toca al
