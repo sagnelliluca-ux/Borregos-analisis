@@ -318,7 +318,13 @@ try {
   step(`proposal confirmed: track #${confirmTrack} «${confirmText}» (how: lectura, number ${idC.number})`);
   // Pick a player by tapping on the video, then name them from the roster.
   const frs = (await api('GET', `/api/vision/library/${vid}/frames?start=0&end=60000`)).frames.filter((f) => f.p.some((p) => p[0] === T));
-  const frT = frs[Math.floor(frs.length / 2)];
+  // A frame where the centre of that player is not inside anybody else's box (a tap picks the smallest box under it).
+  const clear = frs.filter((f) => {
+    const b = f.p.find((p) => p[0] === T); const cx = (b[1] + b[3]) / 2, cy = (b[2] + b[4]) / 2;
+    return !f.p.some((q) => q[0] !== T && cx >= q[1] && cx <= q[3] && cy >= q[2] && cy <= q[4]);
+  });
+  if (!clear.length) fail(`track #${T} is always covered by another player`);
+  const frT = clear[Math.floor(clear.length / 2)];
   const boxT = frT.p.find((p) => p[0] === T);
   await seekTo(frT.ms);
   await page.waitForTimeout(700);
@@ -330,8 +336,11 @@ try {
     return { x: r.left + (r.width - v.videoWidth * s) / 2, y: r.top + (r.height - v.videoHeight * s) / 2, w: v.videoWidth * s, h: v.videoHeight * s };
   });
   await page.mouse.click(gT.x + ((boxT[1] + boxT[3]) / 2) * gT.w, gT.y + ((boxT[2] + boxT[4]) / 2) * gT.h);
+  await pl.locator('[data-testid="player-row"].focus').waitFor({ timeout: 15_000 });
+  const focused = await pl.locator('[data-testid="player-row"].focus').getAttribute('data-track');
+  if (Number(focused) !== T) fail(`tapped track #${T}, the list focused #${focused}`);
+  if ((await pl.getByTestId('player-row').first().getAttribute('data-track')) !== String(T)) fail('the tapped player should come first');
   const rowT = pl.locator(`[data-testid="player-row"].focus[data-track="${T}"]`);
-  await rowT.waitFor({ timeout: 15_000 });
   if (T !== confirmTrack) {
     await rowT.getByTestId('player-pick-roster').selectOption(`H:${rosterIds.out.H99}`);
     await until(async () => { ps = await api('GET', `/api/vision/library/${vid}/players`); return ps.identities.identities[T]; }, 15_000, 'roster pick saved');
