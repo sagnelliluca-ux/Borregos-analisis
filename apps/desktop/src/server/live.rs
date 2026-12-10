@@ -141,6 +141,7 @@ pub fn routes() -> Router<St> {
         .route("/{mid}/ops", get(get_ops).post(post_ops))
         .route("/{mid}/status", post(set_status))
         .route("/{mid}/ws", get(ws))
+        .route("/{mid}/vision", get(get_vision).put(put_vision))
         .route("/{mid}/stream", get(get_stream))
         .route("/{mid}/stream/start", post(start_stream))
         .route("/{mid}/stream/stop", post(stop_stream))
@@ -159,6 +160,29 @@ fn overlay_prefs(v: &Value) -> ApiResult<Value> {
     let title = o.get("title").and_then(|x| x.as_str()).map(|t| t.trim().to_string()).ok_or_else(|| bad("title", "Campo obligatorio"))?;
     if title.chars().count() > 60 { return Err(bad("title", "Máximo 60 caracteres")); }
     Ok(json!({ "show": b("show")?, "position": position, "sets": b("sets")?, "serve": b("serve")?, "title": title }))
+}
+
+/// «Visión en vivo»: state and the chain so far (any device of the match).
+async fn get_vision(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    principal(&s, &headers, &q, &mid)?;
+    Ok(Json(super::livevision::LiveVision::snapshot(&s, &mid).await))
+}
+
+/// «Visión en vivo» on / off for the match, with the saved camera to use (organiser).
+async fn put_vision(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, b: axum::body::Bytes) -> ApiResult<Json<Value>> {
+    check_mid(&mid)?;
+    organiser(&s, &headers, &mid)?;
+    let b = super::body(&b)?;
+    let o = b.as_object().ok_or_else(|| bad("", "Tipo de dato no válido"))?;
+    if o.keys().any(|k| !["on", "cameraProfileId"].contains(&k.as_str())) { return Err(bad("", "Campo no permitido")); }
+    let on = o.get("on").and_then(|x| x.as_bool()).ok_or_else(|| bad("on", "Campo obligatorio"))?;
+    let camera = match o.get("cameraProfileId") {
+        None | Some(Value::Null) => None,
+        Some(x) => Some(x.as_str().filter(|c| !c.is_empty() && c.len() <= 64 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+            .map(String::from).ok_or_else(|| bad("cameraProfileId", "Identificador no válido"))?),
+    };
+    Ok(Json(json!({ "state": super::livevision::LiveVision::arm(&s, &mid, on, camera).await })))
 }
 
 async fn get_stream(State(s): State<St>, headers: HeaderMap, Path(mid): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
@@ -686,6 +710,7 @@ async fn run_socket(s: St, socket: WebSocket, mid: String, p: Principal, device:
                         }
                         let _ = tx.send(Message::Text(json!({ "type": "presence", "devices": s.hub.connected(&mid) }).to_string().into()));
                         let _ = tx.send(Message::Text(json!({ "type": "stream", "stream": s.streams.public(&mid) }).to_string().into()));
+                        let _ = tx.send(Message::Text(json!({ "type": "vision", "state": s.live_vision.state(&mid) }).to_string().into()));
                     }
                 }
             }

@@ -306,6 +306,34 @@ impl Vision {
     }
 
     /// Starts the service if needed; returns its port once it answers /health.
+    /// The service's port when it is running (never starts it).
+    pub async fn running_port(&self) -> Option<u16> {
+        let mut g = self.inner.lock().await;
+        let port = g.port;
+        let state = g.state;
+        let alive = g.child.as_mut().map_or(false, |c| matches!(c.try_wait(), Ok(None)));
+        if alive && state == "running" { Some(port) } else { None }
+    }
+
+    /// A JSON call to the service, which must be running. Err: a message for the person.
+    pub async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let port = self.running_port().await.ok_or_else(|| "El módulo de visión no está en marcha".to_string())?;
+        let b = hyper::Request::builder().method(method).uri(format!("http://127.0.0.1:{port}{path}")).header("x-vision-token", &self.token);
+        let req = match body {
+            Some(v) => b.header(header::CONTENT_TYPE, "application/json").body(Body::from(v.to_string())),
+            None => b.body(Body::empty()),
+        }.map_err(|e| e.to_string())?;
+        let r = tokio::time::timeout(Duration::from_secs(10), self.client.request(req)).await
+            .map_err(|_| "El módulo de visión no responde".to_string())?.map_err(|_| "El módulo de visión no responde".to_string())?;
+        let status = r.status();
+        let bytes = axum::body::to_bytes(Body::new(r.into_body()), 64 << 20).await.map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(v["error"]["message"].as_str().map(String::from).unwrap_or_else(|| format!("El módulo de visión respondió {}", status.as_u16())));
+        }
+        Ok(v)
+    }
+
     pub async fn ensure(&self) -> ApiResult<u16> {
         let mut g = self.inner.lock().await;
         if let Some(c) = g.child.as_mut() {
@@ -327,6 +355,8 @@ impl Vision {
         cmd.args(["-m", "borregos_vision", "--data-dir"]).arg(&self.root).args(["--port", &port.to_string()]).arg("--videos-dir").arg(&self.videos)
             .current_dir(&self.root).env("VISION_TOKEN", &self.token).env("VISION_UV", self.uv_known()).env("PYTHONPATH", pythonpath).env("PYTHONUNBUFFERED", "1")
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        // «Visión en vivo» reads the recordings with the app's FFmpeg (the copy inside the .exe).
+        if let Some((ff, _)) = super::media::ffmpeg(self.root.parent().unwrap_or(&self.root)).await { cmd.env("FFMPEG_PATH", ff); }
         #[cfg(windows)]
         cmd.creation_flags(NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| ApiError::new(503, &format!("No se pudo arrancar el módulo de visión: {e}")))?;

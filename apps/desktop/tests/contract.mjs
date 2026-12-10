@@ -239,6 +239,16 @@ check('serve arrow extra key → 400', (await admin.post(`/api/live/${rmatch}/op
     ['other source', { ...auto, source: 'human' }], ['missing batch', { ...auto, batchId: undefined }], ['fractional ms', { ...auto, ms: 1.5 }]]) {
     check(`extras.auto ${what} → 400`, (await admin.post(`/api/live/${tm}/ops`, { ops: [op(d2, { type: 'action', side: 'A', playerId: null, skill: 'serve', evaluation: 'sin-calificar', extras: { auto: bad } })] })).status === 400);
   }
+  // «Visión en vivo»: off by default; on / off by the organiser; same shape on both servers.
+  const v0 = await admin.get(`/api/live/${tm}/vision`);
+  check('live vision off by default', v0.status === 200 && v0.data.state?.armed === false && v0.data.state?.videoId === null && v0.data.chain === null, JSON.stringify(v0.data));
+  check('live vision unknown field → 400', (await admin.put(`/api/live/${tm}/vision`, { on: true, evil: 1 })).status === 400);
+  check('live vision bad camera id → 400', (await admin.put(`/api/live/${tm}/vision`, { on: true, cameraProfileId: '../x' })).status === 400);
+  const v1 = await admin.put(`/api/live/${tm}/vision`, { on: true, cameraProfileId: 'cam-1' });
+  check('live vision on (with the module missing, it says so)', v1.status === 200 && v1.data.state?.armed === true && v1.data.state?.cameraProfileId === 'cam-1'
+    && (v1.data.state?.error === null || /visión/i.test(v1.data.state?.error ?? '')), JSON.stringify(v1.data));
+  const v2 = await admin.put(`/api/live/${tm}/vision`, { on: false });
+  check('live vision off again', v2.status === 200 && v2.data.state?.armed === false, JSON.stringify(v2.data));
 }
 check('libero bad direction → 400', (await admin.post(`/api/live/${rmatch}/ops`, { ops: [op(dev, { type: 'libero', side: 'H', direction: 'sideways', liberoId: rp.lib, playerId: rp.mb2 })] })).status === 400);
 

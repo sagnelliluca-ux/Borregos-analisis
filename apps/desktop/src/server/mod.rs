@@ -16,6 +16,7 @@ mod lineup;
 mod media;
 mod video;
 pub mod vision;
+pub mod livevision;
 
 use crate::db::{self, Db};
 use axum::{
@@ -49,6 +50,8 @@ pub struct AppState {
     pub gui: bool,
     /// Vision module (Python service for training and computer vision).
     pub vision: Arc<vision::Vision>,
+    /// «Visión en vivo»: suggestions from the camera that records the match.
+    pub live_vision: livevision::LiveVision,
 }
 pub type St = Arc<AppState>;
 

@@ -161,6 +161,8 @@ async fn create_video(State(s): State<St>, headers: HeaderMap, b: Bytes) -> ApiR
         tokio::fs::write(file_of(&s, &id), b"").await.map_err(|e| ApiError::new(500, e.to_string()))?;
     }
     crate::monitor::global().info("video", &format!("Video añadido: «{label}» ({source})"));
+    // A camera recording a match with «Visión en vivo» on: the vision session follows this recording.
+    if source == "recording" { tokio::spawn(super::livevision::LiveVision::recording_started(s.clone(), match_id.clone(), id.clone())); }
     let streaming = if stream && source == "recording" {
         super::stream::Streams::attach(&s, &match_id, &id, mime.as_deref().unwrap_or("video/webm"), has_audio).await
     } else { false };
@@ -197,6 +199,8 @@ async fn finalize(State(s): State<St>, headers: HeaderMap, Path(id): Path<String
     let v = load_video(&s, &w, &id)?;
     device_recording_only(&w, &v)?;
     super::stream::Streams::video_ended(&s, &id);
+    // Before the remux rewrites the file: the live vision session takes what is left of it.
+    super::livevision::LiveVision::recording_ended(&s, &id).await;
     if v["source"] == "url" { return Ok(Json(json!({ "video": v }))); }
     let path = file_of(&s, &id);
     if tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0) == 0 { return Err(ApiError::new(400, "El video está vacío")); }

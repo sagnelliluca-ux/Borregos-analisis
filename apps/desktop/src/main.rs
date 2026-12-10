@@ -132,7 +132,7 @@ fn start(args: &Args, rt: &tokio::runtime::Runtime, gui: bool) -> (Arc<Running>,
     let state = Arc::new(server::AppState {
         db: Arc::new(Mutex::new(conn)), jwt_secret: secret, hub: Default::default(), streams: Default::default(),
         data_dir: dir.clone(), db_path, port: AtomicU16::new(0), https_port: AtomicU16::new(0), gui,
-        vision: server::vision::Vision::new(&dir),
+        vision: server::vision::Vision::new(&dir), live_vision: Default::default(),
     });
 
     // Bind on all interfaces so phones/iPads on the venue Wi-Fi can connect; fall back to any free port.
