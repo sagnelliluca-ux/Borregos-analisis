@@ -244,7 +244,8 @@ try {
     if (!(await cb.isChecked())) await cb.check();
     checked++;
   }
-  if (checked !== s1.counted) fail(`actions that can be accepted: ${checked}, counted: ${s1.counted}`);
+  const sNow = await summary();  // the quick review confirmed one more since s1
+  if (checked !== sNow.counted) fail(`actions that can be accepted: ${checked}, counted: ${sNow.counted}`);
   await acc.getByTestId('accept-first-serve').locator('input[type=radio]').first().check();
   await acc.getByTestId('winner-near').check();  // the last rally of the video: you say who won
   await acc.getByTestId('accept-rally-btn').click();

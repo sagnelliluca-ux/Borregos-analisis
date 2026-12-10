@@ -1530,3 +1530,4 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .quick-keys .btn kbd:first-child { margin-left: 0; margin-right: 4px; }
 .btn-primary kbd { background: rgba(255,255,255,.18); color: inherit; border-color: rgba(255,255,255,.35); }
 .btn-block { width: 100%; justify-content: center; }
+.vp-stage { scroll-margin-top: 76px; }
