@@ -153,7 +153,7 @@ export function VisionPlayerPage() {
           </section>
           {st && <ActionsSide who={who} videoId={id} label={video?.label ?? 'video'} canEdit={canEdit} analyzed={!!a}
             seekAndPlay={(ms) => { player.current?.seek(ms); void player.current?.play(); }}
-            picking={pickFor === 'example'} onPicking={(on) => { setPickFor(on ? 'example' : null); setPicked(null); if (on) player.current?.pause(); }} picked={picked} onPickedDone={() => setPicked(null)} />}
+            picking={pickFor === 'example'} onPicking={(on) => { setPickFor(on ? 'example' : null); setPicked(null); if (on) { player.current?.pause(); stage.current?.scrollIntoView({ block: 'center' }); } }} picked={picked} onPickedDone={() => setPicked(null)} />}
           {a && <>
             <section className="panel">
               <div className="panel-head"><h2>Capas</h2></div>
