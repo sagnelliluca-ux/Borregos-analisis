@@ -241,8 +241,9 @@ las acciones que ve. **Nada se guarda sin el scouter.** (`vision/borregos_vision
   de desde qué lado sacó el equipo que saca (el partido sabe quién saca); el **jugador**, del número leído si está en la
   plantilla de ese equipo. Las dudosas (pendientes en la Videoteca) salen con borde punteado. **Un toque** llena equipo,
   jugador y acción; el scouter **elige el resultado** y eso guarda la acción, con `extras.auto` «confirmada»
-  («corregida» si cambió la acción). Lo que el scouter ya registró a mano (misma acción y equipo a ±4 s) no se sugiere;
-  × descarta una sugerencia.
+  («corregida» si cambió la acción). Si la sugerencia **no sabe el equipo** («¿equipo?»: sin cámara calibrada, o aún no
+  se vio un saque en el set), no se adivina: el controlador pide elegir equipo y jugador antes del resultado. Lo que el
+  scouter ya registró a mano (misma acción y equipo a ±4 s) no se sugiere; × descarta una sugerencia.
 - **Mientras hay una sesión**, el módulo está «en vivo»: no empieza ningún entrenamiento y la cola de GPU (análisis,
   «Medir rendimiento», números) espera a que termine.
 - Al terminar, `<video>.vision/vivo.json` guarda lo que vio la sesión y la calibración queda en el video.

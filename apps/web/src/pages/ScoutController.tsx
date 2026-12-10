@@ -112,7 +112,9 @@ function Controller({ boot, live, token }: { boot: Bootstrap; live: ReturnType<t
   const serverId = serverOfSide(side);
   const serveExpected = restricted && exp!.skills.length === 1 && exp!.skills[0] === 'serve';
   // Serve expected and the server known: the screen IS "server + serve" (derived, so it never races a save).
-  const autoServe = idle && serveExpected && !!serverId;
+  // A camera suggestion whose team is not known waits for the scouter to choose team and player.
+  const [pendingSug, setPendingSug] = useState<{ s: LiveSuggestion; videoId: string } | null>(null);
+  const autoServe = idle && !pendingSug && serveExpected && !!serverId;
   const draft: Draft = autoServe ? { ...draftState, playerId: serverId, skill: 'serve' } : draftState;
   const step: Step = autoServe ? 'result' : stepState;
   const skill = draft.skill ? findSkill(boot.dictionary, draft.skill) : undefined;
@@ -143,6 +145,12 @@ function Controller({ boot, live, token }: { boot: Bootstrap; live: ReturnType<t
   }
 
   function pickPlayer(id: string | null) {
+    if (pendingSug) {
+      setDraft({ playerId: id, skill: pendingSug.s.skill, extras: { auto: suggestionAuto(pendingSug.s, pendingSug.videoId) } });
+      setStep('result');
+      setPendingSug(null);
+      return;
+    }
     // Only one possible action (e.g. the reception after a serve): skip straight to its result.
     if (restricted && exp!.skills.length === 1 && !(exp!.skills[0] === 'serve' && serverId && id !== serverId)) {
       const s = findSkill(boot.dictionary, exp!.skills[0]!);
@@ -174,7 +182,10 @@ function Controller({ boot, live, token }: { boot: Bootstrap; live: ReturnType<t
   }
   /** A suggestion from the camera: team, player and action filled in; the scouter chooses the result (that saves it). */
   function applySuggestion(s: LiveSuggestion, videoId: string) {
-    if (s.team && s.team !== side) { setSideRaw(s.team); save(`vs.side.${matchId}`, { v: s.team }); setOverride(expKey); }
+    // Team unknown (no camera calibration, or no serve seen yet in the set): never guessed — the scouter chooses it.
+    if (!s.team) { reset(); setPendingSug({ s, videoId }); return; }
+    setPendingSug(null);
+    if (s.team !== side) { setSideRaw(s.team); save(`vs.side.${matchId}`, { v: s.team }); setOverride(expKey); }
     setDraft({ playerId: s.playerId ?? null, skill: s.skill, extras: { auto: suggestionAuto(s, videoId) } });
     setStep('result');
   }
@@ -274,6 +285,14 @@ function Controller({ boot, live, token }: { boot: Bootstrap; live: ReturnType<t
           </div>
         )}
         <VisionSuggestions boot={boot} state={state} vision={snap.vision} token={token} onUse={applySuggestion} />
+        {pendingSug && (
+          <div className="flow-banner vision-pending" data-testid="vision-pending">
+            <span>Sugerencia de la cámara: <b>{findSkill(boot.dictionary, pendingSug.s.skill)?.label ?? pendingSug.s.skill}</b>. No se sabe de qué equipo:
+              elige el equipo arriba y el jugador (o «Equipo»).</span>
+            <span style={{ flex: 1 }} />
+            <button className="chip" onClick={() => setPendingSug(null)}>Cancelar</button>
+          </div>
+        )}
         <div className="scout-status">
           <CurrentServerCard boot={boot} state={state} compact={!wide} />
           <RotationPanel boot={boot} state={state} side={side} canWrite={canWrite} compact={!wide} onRecord={(p, t) => void record(p, t)} />

@@ -106,6 +106,15 @@ try {
   step(`controller: ${n} suggestion(s) for the rally being played, e.g. «${text}» (${chain.candidates.length} touches seen, ${chain.windows.length} s of game state)`);
   const before = (await api('GET', `/api/live/${seed.match}/ops?after=0`)).ops.length;
   await sug.first().getByTestId('vision-suggestion-use').click();
+  // Without a known team (no serve seen yet in the set) nothing is guessed: the scouter chooses team and player first.
+  let chose = null;
+  if (await ctl.getByTestId('vision-pending').count()) {
+    if (await ctl.locator('.result-btn:not([disabled])').count()) fail('a team-less suggestion should not jump to the result');
+    await ctl.locator('.side-toggle button', { hasText: 'BOR' }).click();
+    await ctl.locator('.team-btn').click();
+    chose = 'BOR';
+    step('the suggestion had no team («¿equipo?»): the controller asked for it — BOR, «Equipo» — before the result');
+  }
   const result = ctl.locator('.result-btn:not([disabled])').first();
   await result.waitFor();
   const evalLabel = (await result.locator('.label').innerText()).trim();
@@ -118,6 +127,7 @@ try {
   }, 30_000, 'action saved');
   const auto = mine.payload.extras?.auto;
   if (!auto || auto.source !== 'vision' || auto.videoId !== vid || auto.review !== 'confirmada' || !(auto.ms >= 0)) fail(`extras.auto: ${JSON.stringify(mine.payload)}`);
+  if (chose && mine.payload.side !== 'H') fail(`the team chosen by the scouter: ${JSON.stringify(mine.payload)}`);
   step(`one tap + «${evalLabel}»: ${mine.payload.skill} for ${mine.payload.side === 'H' ? 'BOR' : 'HAL'}${mine.payload.playerId ? ' with its player' : ''} saved, extras.auto = vision · ${auto.engine} · ${(auto.ms / 1000).toFixed(2)} s in the recording · confirmada`);
   // Not suggested again.
   await ctl.waitForTimeout(1500);
