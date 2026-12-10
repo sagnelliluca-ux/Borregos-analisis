@@ -16,6 +16,7 @@ import playerRoutes from './routes/players.js';
 import dashboardRoutes from './routes/dashboard.js';
 import matchRoutes from './routes/matches.js';
 import liveRoutes from './routes/live.js';
+import { LiveVision } from './lib/livevision.js';
 import { LiveHub } from './lib/hub.js';
 import { StreamManager } from './lib/stream.js';
 import systemRoutes from './routes/system.js';
@@ -104,14 +105,16 @@ export async function buildApp(opts: AppOptions) {
     await secured.register(matchRoutes, { prefix: '/matches' });
     await secured.register(systemRoutes, { prefix: '/system', hub });
   }, { prefix: '/api' });
-  // Video analysis: authenticates per request (staff session or a device joined to that match).
-  await app.register(videoRoutes, { prefix: '/api', dataDir: opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data'), streams });
-  // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
-  await app.register(liveRoutes, { prefix: '/api/live', hub, streams });
-  // Vision module (Python service for training and computer vision): staff only, forwarded to 127.0.0.1.
+  // Vision module (Python service for computer vision), and its live mode for the cameras of a match.
   const dataDir = opts.dataDir ?? path.join(tmpdir(), 'volleyscope-data');
   const vision = new VisionManager(dataDir, app.log);
-  app.addHook('onClose', async () => { await vision.stop(); });
+  const liveVision = new LiveVision(vision, (m, msg) => hub.send(m, msg), app.log);
+  app.addHook('onClose', async () => { liveVision.stopAll(); await vision.stop(); });
+  // Video analysis: authenticates per request (staff session or a device joined to that match).
+  await app.register(videoRoutes, { prefix: '/api', dataDir, streams, liveVision });
+  // Live routes authenticate per request: a signed-in user OR a device that joined with a code.
+  await app.register(liveRoutes, { prefix: '/api/live', hub, streams, liveVision });
+  // Vision module routes: staff only, forwarded to 127.0.0.1.
   await app.register(visionRoutes, { prefix: '/api/vision', vision, dataDir });
 
   if (opts.webDist && existsSync(opts.webDist)) {

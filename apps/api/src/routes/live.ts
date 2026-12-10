@@ -10,6 +10,7 @@ import { MATCH_COLS, MATCH_FROM } from './matches.js';
 import { log } from '../lib/activity.js';
 import { runtime } from '../config.js';
 import { DEFAULT_OVERLAY, type StreamManager } from '../lib/stream.js';
+import type { LiveVision } from '../lib/livevision.js';
 
 const SESSION_HOURS = 24;
 const id = z.string().uuid();
@@ -81,8 +82,8 @@ function rateLimit(key: string, max = 10, windowMs = 10 * 60_000) {
 
 const safeEq = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export default async function liveRoutes(app: FastifyInstance, opts: { hub: LiveHub; streams: StreamManager }) {
-  const { hub, streams } = opts;
+export default async function liveRoutes(app: FastifyInstance, opts: { hub: LiveHub; streams: StreamManager; liveVision?: LiveVision }) {
+  const { hub, streams, liveVision } = opts;
 
   /** Who is calling: a joined device (bearer token) or a signed-in user (cookie). */
   async function principal(req: FastifyRequest, matchId: string): Promise<Principal> {
@@ -345,6 +346,21 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
     return { ok: true };
   });
 
+  // ───── «Visión en vivo»: suggestions from the camera that records the match ─────
+  app.get('/:matchId/vision', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await principal(req, matchId);
+    if (!liveVision) return { state: null, chain: null };
+    return liveVision.snapshot(matchId);
+  });
+  app.put('/:matchId/vision', async (req) => {
+    const { matchId } = matchParam.parse(req.params);
+    await requireOrganiser(req, matchId);
+    const b = z.object({ on: z.boolean(), cameraProfileId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullish() }).strict().parse(req.body);
+    if (!liveVision) throw new HttpError(503, 'La visión en vivo no está disponible en este servidor');
+    return { state: await liveVision.arm(matchId, b.on, b.cameraProfileId ?? null) };
+  });
+
   app.post('/:matchId/status', async (req) => {
     const { matchId } = matchParam.parse(req.params);
     await requireOrganiser(req, matchId);
@@ -382,6 +398,7 @@ export default async function liveRoutes(app: FastifyInstance, opts: { hub: Live
           socket.send(JSON.stringify({ type: 'ops', ops: rows.map(toOp), initial: true }));
           socket.send(JSON.stringify({ type: 'presence', devices: hub.connected(matchId) }));
           socket.send(JSON.stringify({ type: 'stream', stream: streams.public(matchId) }));
+          if (liveVision) socket.send(JSON.stringify({ type: 'vision', state: liveVision.state(matchId) }));
         }
       } catch (e) {
         req.log.warn({ err: e }, 'bad ws message');

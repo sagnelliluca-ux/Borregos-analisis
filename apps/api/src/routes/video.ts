@@ -8,6 +8,7 @@ import { log } from '../lib/activity.js';
 import { enqueue, exportCompilation, ffmpegVersion, probe, remuxRecording } from '../lib/media.js';
 import { MATCH_COLS, MATCH_FROM } from './matches.js';
 import type { StreamManager } from '../lib/stream.js';
+import type { LiveVision } from '../lib/livevision.js';
 
 const id = z.string().uuid();
 const idParam = z.object({ id });
@@ -40,7 +41,7 @@ const timingSchema = z.object({
   defaultPostRollMs: z.number().int().min(0).max(30_000).optional(),
 }).strict();
 
-export default async function videoRoutes(app: FastifyInstance, opts: { dataDir: string; streams?: StreamManager }) {
+export default async function videoRoutes(app: FastifyInstance, opts: { dataDir: string; streams?: StreamManager; liveVision?: LiveVision }) {
   const videoDir = path.join(opts.dataDir, 'videos');
   const exportDir = path.join(opts.dataDir, 'exports');
   await fs.mkdir(videoDir, { recursive: true });
@@ -142,6 +143,8 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
       await app.db.query('UPDATE videos SET storage_key=$2 WHERE id=$1', [vid, `${vid}.bin`]);
     }
     log('info', 'video', `Video añadido: «${b.label}» (${b.source})`);
+    // A camera recording a match with «Visión en vivo» on: the vision session follows this recording.
+    if (b.source === 'recording') void opts.liveVision?.recordingStarted(b.matchId, vid);
     const streaming = b.stream && b.source === 'recording' ? (await opts.streams?.attach(b.matchId, vid, { mime: b.mime ?? 'video/webm', hasAudio: b.hasAudio ?? true })) ?? false : false;
     return reply.status(201).send({ video: await video(w, vid), streaming });
   });
@@ -174,6 +177,8 @@ export default async function videoRoutes(app: FastifyInstance, opts: { dataDir:
     const v = await video(w, vid);
     deviceRecordingOnly(w, v);
     opts.streams?.videoEnded(vid);
+    // Before the remux rewrites the file: the live vision session takes what is left of it.
+    await opts.liveVision?.recordingEnded(vid);
     if (v.source === 'url') return { video: v };
     const file = fileOf(vid);
     if ((await fs.stat(file)).size === 0) throw new HttpError(400, 'El video está vacío');
