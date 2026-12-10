@@ -77,7 +77,7 @@ def load(p) -> Model:
         raise VisionError("needs_component", "Falta el componente opcional «Estado de juego» (transformers).",
                           "Se instala al descargar el modelo en Visión → Modelos, o en Módulo → Componentes opcionales.")
     sha = stack.sha_of(p, "estado")
-    dev = gpu.device()
+    dev = gpu.torch_device()
     key = (sha, dev)
     if key in _CACHE:
         return _CACHE[key]

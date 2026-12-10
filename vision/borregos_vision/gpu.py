@@ -35,7 +35,14 @@ def warm() -> None:
 
 
 def device() -> str:
+    """The GPU as Ultralytics names it ("0") or "cpu" — for YOLO's predict/val only."""
     return "0" if info().get("cuda") else "cpu"
+
+
+def torch_device() -> str:
+    """The same GPU as PyTorch names it ("cuda:0") or "cpu" — for tensors and models moved with `.to()`.
+    (PyTorch refuses "0": «Invalid device string».)"""
+    return "cuda:0" if info().get("cuda") else "cpu"
 
 
 def _smi_path() -> str | None:

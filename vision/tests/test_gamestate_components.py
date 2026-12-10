@@ -229,3 +229,31 @@ def test_component_routes(tmp_path, fake_uv):
         j = wait_job(c, c.post("/components/estado-de-juego/remove").json()["job"]["id"])
         assert j["status"] == "done" and j["result"]["sameAsBackup"] is True
     app.state.jobs.stop()
+
+
+def test_videomae_goes_to_the_gpu_with_a_torch_device_name(tmp_path, monkeypatch):
+    """On a PC with an NVIDIA GPU, YOLO takes the GPU as "0" but PyTorch needs "cuda:0" («Invalid device string: '0'»
+    broke every analysis with the game-state model on such PCs)."""
+    import transformers
+    from conftest import fake_stack
+    from borregos_vision import gamestate, gpu
+    from borregos_vision.store import Paths
+
+    monkeypatch.setattr(gpu, "info", lambda: {"cuda": True})
+    monkeypatch.setattr(gpu, "ensure_free", lambda *a, **k: None)
+    assert gpu.device() == "0" and gpu.torch_device() == "cuda:0"
+    p = Paths(tmp_path / "vision")
+    fake_stack(p, ("estado",))
+    moved = []
+
+    class Net:
+        config = type("C", (), {"id2label": {0: "service", 1: "play", 2: "no-play"}})()
+        def eval(self): return self
+        def to(self, dev): moved.append(dev); return self
+
+    monkeypatch.setattr(gamestate, "available", lambda: True)
+    monkeypatch.setattr(transformers.VideoMAEForVideoClassification, "from_pretrained", classmethod(lambda cls, *a, **k: Net()))
+    gamestate._CACHE.clear()
+    m = gamestate.load(p)
+    assert moved == ["cuda:0"] and m.device == "cuda:0" and m.half
+    gamestate._CACHE.clear()

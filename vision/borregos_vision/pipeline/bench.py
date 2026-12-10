@@ -240,7 +240,7 @@ def _bench_gamestate(p: Paths, out: dict, frames: list[np.ndarray], n: int, cuda
     import torch
 
     from .. import stack
-    dev = gpu.device()
+    dev = gpu.torch_device()
     half = dev != "cpu"
     real = stack.present(p, "estado")
     try:
