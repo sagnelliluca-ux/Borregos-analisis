@@ -38,6 +38,7 @@ export function VisionPlayerPage() {
     refetchInterval: (q) => (['queued', 'running'].includes(q.state.data?.status.state ?? '') ? 2000 : false) });
   const cams = useQuery({ queryKey: ['vision-cameras'], queryFn: libraryApi.cameras });
   const player = useRef<PlayerHandle>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [layers, setLayers] = useState<Layers>({ players: true, ids: true, ball: true, trail: true, court: true });
   const [calEdit, setCalEdit] = useState<Calibration | null>(null);
   const [err, setErr] = useState<unknown>(null);
@@ -108,7 +109,7 @@ export function VisionPlayerPage() {
       <VisionAlert error={err ?? an.error} />
       <div className="vp-grid">
         <div className="vp-main">
-          <div className="vp-stage">
+          <div className="vp-stage" ref={stage}>
             <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} onTime={onTime} />
             {a && video && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
               marks={marks} pick={picking} names={who} onPick={(pp) => { if (pickFor === 'player') setFocusTrack(pp.track); else setPicked(pp); setPickFor(null); }} />}
@@ -122,7 +123,11 @@ export function VisionPlayerPage() {
           {a && actQ.data?.chain && <ProvisionalStatsPanel chain={actQ.data.chain} videoId={id} videoLabel={video?.label ?? 'video'} matchId={video?.matchId ?? null}
             canEdit={canEdit} seek={seek} playClips={playClips} onError={setErr} who={who} />}
           {a && <PlayersPanel videoId={id} matchId={video?.matchId ?? null} canEdit={canEdit} seek={seek} focus={focusTrack} onError={setErr}
-            picking={pickFor === 'player'} onPick={(on) => { setPickFor(on ? 'player' : null); if (on) player.current?.pause(); }} />}
+            picking={pickFor === 'player'} onPick={(on) => {
+              setPickFor(on ? 'player' : null);
+              // The panel is below the video: bring the video into view to tap the player (the panel scrolls back to them).
+              if (on) { player.current?.pause(); stage.current?.scrollIntoView({ block: 'center' }); }
+            }} />}
           {a && actQ.data?.chain && canEdit && video?.matchId && <AcceptPanel chain={actQ.data.chain} videoId={id} matchId={video.matchId} originMs={video.originMs ?? null}
             seek={seek} onError={setErr} who={who} />}
           {st && (st.state === 'running' || st.state === 'queued') && (

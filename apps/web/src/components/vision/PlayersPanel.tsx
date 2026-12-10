@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Bootstrap, RosterPlayer } from '../../lib/live/useLiveMatch';
@@ -23,6 +23,8 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
   const boot = useQuery({ queryKey: ['live-boot', matchId], queryFn: () => loadMatchBoot(matchId!), enabled: !!matchId, staleTime: 60_000 });
   const [filter, setFilter] = useState<Filter>('sin');
   const [busy, setBusy] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const scrolledFor = useRef<number | null>(null);
   const st = q.data;
   const b = boot.data;
   const run = async (fn: () => Promise<unknown>) => {
@@ -36,10 +38,17 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
     if (!st) return [];
     const ids = st.identities?.identities ?? {};
     const all = Object.entries(st.spans).filter(([, s]) => s.endMs - s.startMs >= 1000).map(([tid, s]) => ({ tid, span: s, nums: st.numbers?.tracks[tid] ?? null, id: ids[tid] ?? null }));
-    const shown = all.filter((r) => (filter === 'todo' ? true : filter === 'sin' ? !r.id : !!r.id));
+    // The player you tapped on the video is always listed, whatever the filter.
+    const shown = all.filter((r) => r.tid === String(focus) || (filter === 'todo' ? true : filter === 'sin' ? !r.id : !!r.id));
     shown.sort((x, y) => (Number(y.tid === String(focus)) - Number(x.tid === String(focus))) || ((y.span.endMs - y.span.startMs) - (x.span.endMs - x.span.startMs)));
     return shown;
   }, [st, filter, focus]);
+  // After tapping a player on the video, bring their card into view (once per tap).
+  useEffect(() => {
+    if (focus == null || scrolledFor.current === focus) return;
+    const el = listRef.current?.querySelector('.player-row.focus');
+    if (el) { el.scrollIntoView({ block: 'center' }); scrolledFor.current = focus; }
+  });
 
   if (q.isLoading) return <section className="panel"><div className="panel-body"><div className="skeleton" style={{ height: 120 }} /></div></section>;
   if (!st || !st.analyzed) return null;
@@ -104,9 +113,9 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
             ))}
           </div>
           <div className="spacer" />
-          {canEdit && <button className={`btn btn-sm ${picking ? 'btn-tinted' : 'btn-ghost'}`} onClick={() => onPick(!picking)} data-testid="players-pick">{picking ? 'Toca a un jugador en el video…' : 'Elegir tocando en el video'}</button>}
+          {canEdit && <button className={`btn btn-sm ${picking ? 'btn-tinted' : 'btn-ghost'}`} onClick={() => { scrolledFor.current = null; onPick(!picking); }} data-testid="players-pick">{picking ? 'Toca a un jugador en el video…' : 'Elegir tocando en el video'}</button>}
         </div>
-        <div className="players-list" data-testid="players-list">
+        <div className="players-list" data-testid="players-list" ref={listRef}>
           {!rows.length && <div className="faint">{filter === 'sin' ? 'Todos los jugadores seguidos están identificados.' : 'Nada que mostrar.'}</div>}
           {rows.slice(0, 60).map(({ tid, span, nums, id }) => (
             <PlayerRow key={tid} tid={tid} span={span} nums={nums} id={id} team={teamOfTrack(tid, nums, id)} focus={String(focus) === tid}
