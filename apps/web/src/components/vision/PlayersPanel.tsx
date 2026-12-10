@@ -23,6 +23,7 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
   const boot = useQuery({ queryKey: ['live-boot', matchId], queryFn: () => loadMatchBoot(matchId!), enabled: !!matchId, staleTime: 60_000 });
   const [filter, setFilter] = useState<Filter>('sin');
   const [busy, setBusy] = useState(false);
+  const [quick, setQuick] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const scrolledFor = useRef<number | null>(null);
   const st = q.data;
@@ -59,6 +60,30 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
   const teamOfTrack = (tid: string, nums: TrackNumbers | null, id: Identity | null): 'H' | 'A' | null =>
     id?.team ?? (nums && !nums.odd && nums.group != null ? st.identities?.groupTeams[String(nums.group)] ?? null : null);
 
+  // «Revisión rápida» of the proposals: same-player suggestions, then readings that match a roster player.
+  const quickItems: QuickPlayer[] = [];
+  for (const s of st.suggestions) {
+    const p = s.playerId ? roster(s.team).find((x) => x.playerId === s.playerId) : undefined;
+    quickItems.push({ key: `s${s.track}`, track: s.track, kind: 'misma', who: p ? `${p.jerseyNumber} ${p.firstName} ${p.lastName}` : `#${s.number ?? s.like}`,
+      why: s.reason === 'continuación' ? `Empieza ${((s.gapMs ?? 0) / 1000).toFixed(1).replace('.', ',')} s después de que se perdió, en el mismo lugar.` : 'Lee el mismo número, mismo color.',
+      yes: () => playersApi.setIdentity(videoId, s.track, { playerId: s.playerId, number: s.number, team: s.team, how: 'continuación' }),
+      no: () => playersApi.clearIdentity(videoId, s.track, null, s.like), clear: false });
+  }
+  const ids0 = st.identities?.identities ?? {};
+  for (const [tid, sp] of Object.entries(st.spans).sort((x, y) => (y[1].endMs - y[1].startMs) - (x[1].endMs - x[1].startMs))) {
+    if (ids0[tid] || sp.endMs - sp.startMs < 1000 || quickItems.some((x) => x.track === tid)) continue;
+    const nums = st.numbers?.tracks[tid] ?? null;
+    const prop = nums?.proposal;
+    const team = teamOfTrack(tid, nums, null);
+    if (!prop || !team || (st.identities?.rejected[tid] ?? []).includes(prop.number)) continue;
+    const p = roster(team).find((x) => String(x.jerseyNumber) === prop.number);
+    if (!p) continue;
+    quickItems.push({ key: `r${tid}`, track: tid, kind: 'lectura', who: `${p.jerseyNumber} ${p.firstName} ${p.lastName}`,
+      why: `Leyó ${prop.number} en ${prop.reads} de ${prop.of} lecturas (${Math.round(prop.conf * 100)} %).`, conf: prop.conf, reads: prop.reads, nums,
+      yes: () => playersApi.setIdentity(videoId, tid, { playerId: p.playerId, number: String(p.jerseyNumber), team, how: 'lectura' }),
+      no: () => playersApi.clearIdentity(videoId, tid, prop.number), clear: (prop.conf >= 0.9 && prop.reads >= 3) });
+  }
+
   return (
     <section className="panel" data-testid="vp-players">
       <div className="panel-head"><h2>Jugadores</h2><div className="spacer" />
@@ -66,6 +91,9 @@ export function PlayersPanel({ videoId, matchId, canEdit, seek, picking, onPick,
           onClick={() => run(() => playersApi.readNumbers(videoId))} data-testid="read-numbers">{st.numbers ? 'Volver a leer números' : 'Leer números y colores'}</button>}
       </div>
       <div className="panel-body stack">
+        {canEdit && quickItems.length > 0 && !quick && <button className="btn btn-primary btn-block" onClick={() => setQuick(true)} data-testid="players-quick-open">
+          Revisión rápida de jugadores · {quickItems.length}</button>}
+        {quick && <PlayersQuick items={quickItems} videoId={videoId} spans={st.spans} busy={busy} seek={seek} run={run} onClose={() => setQuick(false)} />}
         {(!st.reader.model || !st.reader.component) && <div className="vision-hint" data-testid="no-reader">Para que la app proponga números, descarga «Números de camiseta» en
           {' '}<Link className="link" to="/vision/models">Visión → Modelos</Link> (EasyOCR, ~91 MB). Sin él puedes asignar a cada jugador desde la plantilla.</div>}
         {job && isActive(job) && <><Progress value={job.progress?.pct} label="Leyendo números" /><div className="faint">{job.progress?.message ?? 'En cola…'}</div></>}
@@ -179,6 +207,80 @@ function PlayerRow({ tid, span, nums, id, team, focus, videoId, b, st, canEdit, 
           </select>}
         </>}
       </div>
+    </div>
+  );
+}
+
+interface QuickPlayer {
+  key: string; track: string; kind: 'misma' | 'lectura'; who: string; why: string; conf?: number; reads?: number; nums?: TrackNumbers | null;
+  yes: () => Promise<unknown>; no: () => Promise<unknown>;
+  /** A clear reading: 90 % or more of the votes and 3 or more readings (accepted together only when you press the button). */
+  clear: boolean;
+}
+
+/** One proposal at a time: Enter = yes · N = no · → skip · Esc close. Confirming a player also proposes their other
+ * tracks (same number and colour, or a continuation), so the list usually shrinks faster than one by one. */
+function PlayersQuick({ items, videoId, spans, busy, seek, run, onClose }: {
+  items: QuickPlayer[]; videoId: string; spans: PlayersState['spans']; busy: boolean; seek: (ms: number) => void;
+  run: (fn: () => Promise<unknown>) => Promise<void>; onClose: () => void;
+}) {
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const left = items.filter((x) => !skipped.includes(x.key));
+  const it = left[0] ?? null;
+  const clear = items.filter((x) => x.clear);
+  const span = it ? spans[it.track] : undefined;
+  useEffect(() => { if (span) seek(Math.max(0, span.startMs - 300)); }, [it?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // The actions' quick review (under the video) has the keys while it is open.
+    if (document.querySelector('[data-testid="quick-review"]')) return;
+    let handled = true;
+    if (e.key === 'Escape') onClose();
+    else if (!it || busy) handled = false;
+    else if (e.key === 'Enter') void run(it.yes);
+    else if (e.key === 'n' || e.key === 'N') void run(it.no);
+    else if (e.key === 'ArrowRight') setSkipped((s) => [...s, it.key]);
+    else handled = false;
+    if (handled) e.preventDefault();
+  };
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+  return (
+    <div className="quick-review quick-players stack" data-testid="players-quick">
+      <div className="row-wrap"><b>Revisión rápida de jugadores</b><span className="faint">quedan {left.length}</span><div className="spacer" />
+        <button className="btn btn-sm btn-ghost" onClick={onClose}>Cerrar (Esc)</button></div>
+      {clear.length > 1 && <div className="row-wrap vision-hint">
+        <span>{clear.length} lecturas claras (90 % o más de los votos y 3 o más lecturas, número en la plantilla del color).</span>
+        <button className="btn btn-sm btn-tinted" disabled={busy} data-testid="players-accept-clear"
+          onClick={() => run(async () => { for (const x of clear) await x.yes(); })}>Aceptarlas todas</button>
+      </div>}
+      {!it ? <div className="faint" data-testid="players-quick-done">{skipped.length ? `Saltaste ${skipped.length}. ` : ''}No quedan propuestas.
+        {skipped.length > 0 && <> <button className="btn btn-sm btn-ghost" onClick={() => setSkipped([])}>Volver a las saltadas</button></>}</div> : <>
+        <div className="quick-card" data-testid="players-quick-card">
+          <div className="row-wrap">
+            {it.nums?.thumb && <img className="player-thumb" src={playersApi.cropUrl(videoId, it.nums.thumb)} alt={`Seguimiento ${it.track}`} />}
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="quick-q">¿Es <b>{it.who}</b>?</div>
+              <div className="faint">Seguimiento #{it.track}{span ? ` · ${fmtMs(span.startMs)}–${fmtMs(span.endMs)}` : ''} · {it.why}</div>
+            </div>
+          </div>
+          {it.nums && it.nums.readings.some((r) => r.crop) && <div className="player-crops">{it.nums.readings.filter((r) => r.crop).slice(0, 8).map((r) => (
+            <figure key={r.crop!}><img src={playersApi.cropUrl(videoId, r.crop!)} alt={`Leyó ${r.number}`} loading="lazy" /><figcaption>{r.number} · {Math.round(r.conf * 100)} %</figcaption></figure>
+          ))}</div>}
+        </div>
+        <div className="quick-keys">
+          <button className="btn btn-primary" disabled={busy} onClick={() => void run(it.yes)} data-testid="players-quick-yes">Sí <kbd>Enter</kbd></button>
+          <button className="btn btn-sm" disabled={busy} onClick={() => void run(it.no)} data-testid="players-quick-no">No <kbd>N</kbd></button>
+          <div className="spacer" />
+          <button className="btn btn-sm btn-ghost" onClick={() => setSkipped((s) => [...s, it.key])}>Saltar →</button>
+        </div>
+      </>}
     </div>
   );
 }

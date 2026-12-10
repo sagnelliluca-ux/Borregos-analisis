@@ -85,6 +85,46 @@ export function ValidationPanel({ canEdit }: { canEdit: boolean }) {
           )}
         </div>
       </section>
+      <CalibrationPanel />
     </div>
+  );
+}
+
+/** Per action, from your reviews in the Videoteca: from what confidence the app is right 9 of 10 times. */
+function CalibrationPanel() {
+  const q = useQuery({ queryKey: ['vision-calibration'], queryFn: actionsApi.calibration, refetchInterval: 30_000 });
+  const c = q.data?.calibration;
+  if (!c) return q.error ? <VisionAlert error={q.error} /> : null;
+  const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)} %`);
+  return (
+    <section className="panel" data-testid="calibration-panel">
+      <div className="panel-head"><h2>Umbral al {Math.round(c.target * 100)} % por acción</h2><div className="spacer" />
+        <span className="faint">{c.reviews} revisiones guardadas</span></div>
+      <div className="panel-body stack">
+        <p className="faint">Sale de tus revisiones en la Videoteca (Revisión rápida o la lista de pendientes): cada una guarda lo que la app había dicho.
+          Con {c.minSamples} revisiones de una acción se busca la confianza desde la que acierta {Math.round(c.target * 100)} de cada 100 veces: arriba queda automática,
+          abajo va a revisión. Mientras no hay {c.minSamples}, rige la regla por defecto (50 %) y se marca «sin medir». Si con suficientes revisiones no llega
+          a ese acierto con ninguna confianza, toda esa acción va a revisión hasta que el modelo mejore.</p>
+        <table className="table table-compact">
+          <thead><tr><th>Acción</th><th className="num">Revisadas</th><th className="num">Acierto</th><th className="num">Automática desde</th><th className="num">Acierto arriba</th><th>Estado</th></tr></thead>
+          <tbody>{ACTION_KEYS.map((k) => {
+            const r = c.perClass[k];
+            const state = r?.threshold != null ? 'medida' : (r?.reviews ?? 0) >= c.minSamples ? 'bajo' : 'sin';
+            return (
+              <tr key={k} data-testid={`cal-${k}`}>
+                <td>{ACTION_LABEL[k]}</td>
+                <td className="num">{r?.reviews ?? 0}</td>
+                <td className="num">{pct(r?.precision)}</td>
+                <td className="num"><b>{pct(r?.threshold)}</b></td>
+                <td className="num">{r?.threshold != null ? `${pct(r.precisionAbove)} (${r.above})` : '—'}</td>
+                <td>{state === 'medida' ? <span className="badge badge-success">Medida</span>
+                  : state === 'bajo' ? <span className="badge badge-warning" title="Ninguna confianza llega a ese acierto: todo va a revisión">No llega</span>
+                  : <span className="badge">Sin medir · faltan {r?.missing ?? c.minSamples}</span>}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+    </section>
   );
 }

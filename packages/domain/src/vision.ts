@@ -89,8 +89,36 @@ export interface VisionChain {
   rallies: VisionRally[];
   /** Contacts during «sin juego» (game state): shown apart, never part of a rally. */
   outOfPlay?: string[];
-  reviews: Record<string, { decision: ReviewDecision; at: string; carried?: boolean }>;
+  /** `pred`: what the app had predicted before you looked (for the calibration of your reviews). */
+  reviews: Record<string, { decision: ReviewDecision; at: string; carried?: boolean; pred?: { cls: VisionClass; conf: number } }>;
   stats: Record<string, number>;
+  /** Your measured thresholds (vision/borregos_vision/actions/calibration.py), attached when the chain is served. */
+  calibration?: VisionCalibration | null;
+}
+
+/** Per action, over all your reviewed videos: how often the app was right, and from what confidence it is right
+ * `target` of the times (at least `minSamples` reviews above it). */
+export interface ClassCalibration {
+  reviews: number; right: number; precision: number | null;
+  threshold: number | null; precisionAbove: number | null; above: number; missing: number;
+}
+export interface VisionCalibration {
+  target: number;
+  minSamples: number;
+  reviews: number;
+  perClass: Partial<Record<VisionClass, ClassCalibration>>;
+  thresholds: Partial<Record<VisionClass, number>>;
+}
+/** medida: has a threshold; sin-medir: not enough reviews yet (default rule); bajo-objetivo: enough reviews but no
+ * confidence reaches the target (every action of that kind goes to review). */
+export type CalibrationState = 'medida' | 'sin-medir' | 'bajo-objetivo';
+export function calibrationFor(cal: VisionCalibration | null | undefined, k: VisionClass): { state: CalibrationState; threshold: number | null; target: number } {
+  const target = cal?.target ?? 0.9;
+  const t = cal?.thresholds?.[k];
+  if (typeof t === 'number') return { state: 'medida', threshold: t, target };
+  const pc = cal?.perClass?.[k];
+  if (pc && pc.reviews >= (cal?.minSamples ?? 10)) return { state: 'bajo-objetivo', threshold: null, target };
+  return { state: 'sin-medir', threshold: null, target };
 }
 
 export type DecodedStatus = 'auto' | 'pendiente' | 'confirmada' | 'corregida';
@@ -110,6 +138,8 @@ export interface DecodedAction {
   reasons: string[];
   /** Information that does not make it pending (e.g. the engines disagreed and the rally rules settled it). */
   notes: string[];
+  /** Your measured threshold for this kind of action (see `calibrationFor`). */
+  calibration: CalibrationState;
   /** The other actions, best first (for one-click correction). */
   alternatives: { visionClass: VisionClass; score: number }[];
   flags: string[];
@@ -297,8 +327,18 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
       } else {
         if (l === NONE) reasons.push('No encaja en la secuencia del rally');
         else if (broken[i]) reasons.push(i === 0 || labels.slice(0, i).every((x) => x === NONE) ? 'El rally no empieza con un saque' : 'No encaja en la secuencia del rally');
-        if (conf < opts.minConf) reasons.push('Confianza baja');
-        if (margin < opts.minMargin) reasons.push('Dos acciones con puntuación parecida');
+        // Measured on your reviews: the threshold from which this kind of action is right 9 times out of 10 replaces
+        // the default confidence rules. Without enough reviews, the default rules.
+        const cal = calibrationFor(chain.calibration, vc);
+        const pct = Math.round(cal.target * 100);
+        if (cal.state === 'medida') {
+          if (conf < cal.threshold!) reasons.push(`Por debajo de tu umbral medido (${Math.round(cal.threshold! * 100)} %)`);
+        } else if (cal.state === 'bajo-objetivo') {
+          reasons.push(`${VISION_LABEL[vc]}: en tus revisiones aún no acierta el ${pct} %`);
+        } else {
+          if (conf < opts.minConf) reasons.push('Confianza baja');
+          if (margin < opts.minMargin) reasons.push('Dos acciones con puntuación parecida');
+        }
         if (raw && top && top !== vc && l !== NONE) reasons.push(`El motor decía ${VISION_LABEL[top].toLowerCase()}; la secuencia dice ${VISION_SKILL_LABEL[skill].toLowerCase()}`);
         if (c.flags.includes('dos jugadores cerca')) reasons.push('Dos jugadores cerca del balón');
         // Engines that disagree: the rally rules decide; if they also allow another engine's action, it stays open.
@@ -319,7 +359,7 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
         if (reasons.length) status = 'pendiente';
       }
       actions.push({ id: c.id, ms: c.ms, rally: ri, track: c.track, side: c.side, visionClass: vc, skill, conf: status === 'confirmada' || status === 'corregida' ? 1 : conf,
-        level: status === 'confirmada' || status === 'corregida' ? 'alta' : levelOf(conf), status, reasons, notes, alternatives, flags: c.flags, candidate: c });
+        calibration: calibrationFor(chain.calibration, vc).state, level: status === 'confirmada' || status === 'corregida' ? 'alta' : levelOf(conf), status, reasons, notes, alternatives, flags: c.flags, candidate: c });
     });
     // Strong detector actions with no ball contact: always shown as pending (or as you reviewed them), never
     // part of the sequence and never automatic.
@@ -336,7 +376,7 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
       const alternatives = VISION_CLASSES.filter((k) => k !== vc).map((k) => ({ visionClass: k, score: Math.round((raw?.[k] ?? 0) * 1000) / 1000 }))
         .sort((a, b) => b.score - a.score);
       actions.push({ id: c.id, ms: c.ms, rally: ri, track: c.track, side: c.side, visionClass: vc, skill, conf,
-        level: reviewed ? 'alta' : levelOf(conf), status: reviewed ? (rv === 'confirm' || rv === top ? 'confirmada' : 'corregida') : 'pendiente',
+        calibration: calibrationFor(chain.calibration, vc).state, level: reviewed ? 'alta' : levelOf(conf), status: reviewed ? (rv === 'confirm' || rv === top ? 'confirmada' : 'corregida') : 'pendiente',
         reasons: reviewed ? [] : ['Posible acción sin contacto con el balón'], notes: [], alternatives, flags: c.flags, candidate: c });
     }
     actions.sort((a, b) => a.ms - b.ms);
@@ -355,4 +395,42 @@ export function decodeChain(chain: VisionChain, opts: DecodeOptions = DEFAULT_DE
       discarded: discarded.length, outOfPlay: outOfPlay.length, byClass, bySkill, levels,
     },
   };
+}
+
+/** The review decision that means «correct, it is what the app says» for a decoded action. «confirm» fixes the
+ * engine's own top action; when the rally rules changed it (e.g. the engine said set, the sequence says attack),
+ * the action itself is sent so that confirming keeps what you saw. */
+export function confirmDecision(a: DecodedAction): ReviewDecision {
+  const raw = a.candidate.scores;
+  if (!raw) return a.visionClass;
+  const top = topClass(Object.fromEntries(VISION_CLASSES.map((k) => [k, raw[k] ?? 0])) as Record<VisionClass, number>);
+  return top === a.visionClass ? 'confirm' : a.visionClass;
+}
+
+/** What the app predicted before you looked (kept with your review for the calibration), or null when the action
+ * is already reviewed or is a «sin contacto» one (always pending, never automatic). */
+export function predictionOf(a: DecodedAction): { cls: VisionClass; conf: number } | null {
+  if (a.status !== 'auto' && a.status !== 'pendiente') return null;
+  if (a.candidate.kind === 'sin-contacto') return null;
+  return { cls: a.visionClass, conf: a.conf };
+}
+
+export interface ReviewItem { id: string; control: boolean }
+/** «Revisión rápida»: what to look at on this video, in video order. Every pending action, plus a few automatic
+ * ones as a control — up to 3 per action not measured yet (so it gets its 10 reviews sooner) and 1 per measured
+ * action with 5 or more automatic ones (so the 90 % of what is automatic keeps being checked); at most `maxControl`. */
+export function reviewQueue(d: DecodedChain, cal: VisionCalibration | null | undefined, maxControl = 6): ReviewItem[] {
+  const items: ReviewItem[] = d.pending.map((a) => ({ id: a.id, control: false }));
+  const control: ReviewItem[] = [];
+  for (const k of VISION_CLASSES) {
+    const autos = d.actions.filter((a) => a.status === 'auto' && a.visionClass === k);
+    const c = calibrationFor(cal, k);
+    const missing = cal?.perClass?.[k]?.missing ?? cal?.minSamples ?? 10;
+    const n = c.state === 'sin-medir' ? Math.min(3, Math.max(1, missing)) : c.state === 'medida' && autos.length >= 5 ? 1 : 0;
+    // Evenly spaced over the video, not the first ones.
+    for (let i = 0; i < Math.min(n, autos.length); i++) control.push({ id: autos[Math.floor(((i + 0.5) * autos.length) / Math.min(n, autos.length))]!.id, control: true });
+  }
+  items.push(...control.slice(0, maxControl));
+  const ms = new Map(d.actions.map((a) => [a.id, a.ms]));
+  return items.sort((x, y) => (ms.get(x.id) ?? 0) - (ms.get(y.id) ?? 0));
 }

@@ -574,7 +574,7 @@ mod tests {
                   "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py",
                   "actions/contacts.py", "actions/detector.py", "actions/chain.py", "actions/validation.py",
                   "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py", "gamestate/segments.py",
-                  "actions/acceptance.py", "players/__init__.py", "players/numbers.py", "players/identities.py", "players/api.py",
+                  "actions/acceptance.py", "actions/calibration.py", "players/__init__.py", "players/numbers.py", "players/identities.py", "players/api.py",
                   "livevision/__init__.py", "livevision/reader.py", "livevision/session.py", "livevision/api.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { decodeChain, VISION_SKILL_LABEL, type DecodedAction, type ReviewDecision } from '@volleyscope/domain';
+import { confirmDecision, decodeChain, predictionOf, reviewQueue, VISION_SKILL_LABEL, type DecodedAction, type ReviewDecision } from '@volleyscope/domain';
 import { Switch } from '../ui';
 import { fmtMs } from '../../lib/video/api';
 import { ACTION_KEYS, ACTION_LABEL, actionsApi, ENGINE_LABEL, isActive, type ActionEngine, type TrackWho } from '../../lib/vision';
@@ -23,8 +23,10 @@ function flagText(f: string): string {
 }
 
 /** «Acciones» in the Videoteca player: the action model on this video, decoded with the rally rules; pending queue; validation labels. */
-export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, picking, onPicking, picked, onPickedDone, who = {} }: {
+export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, picking, onPicking, picked, onPickedDone, who = {}, onQuickReview }: {
   videoId: string; label: string; canEdit: boolean; analyzed: boolean; seekAndPlay: (ms: number) => void;
+  /** Opens «Revisión rápida» under the video. */
+  onQuickReview?: () => void;
   picking: boolean; onPicking: (on: boolean) => void; picked: PickedPlayer | null; onPickedDone: () => void;
   /** Who each track is, from «Jugadores». */
   who?: Record<number, TrackWho>;
@@ -46,7 +48,10 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
   const running = !!job && isActive(job);
   const refresh = () => { void q.refetch(); void qc.invalidateQueries({ queryKey: ['vision-actions-status'] }); void qc.invalidateQueries({ queryKey: ['vision-examples'] }); };
   const act = async (fn: () => Promise<unknown>) => { setErr(null); try { await fn(); refresh(); } catch (e) { setErr(e); } };
-  const review = (id: string, d: ReviewDecision | null) => act(() => actionsApi.review(videoId, id, d));
+  const review = (a: DecodedAction | string, d: ReviewDecision | null) => typeof a === 'string'
+    ? act(() => actionsApi.review(videoId, a, d))
+    : act(() => actionsApi.review(videoId, a.id, d, predictionOf(a)));
+  const toReview = decoded ? reviewQueue(decoded, chain?.calibration).length : 0;
   const reserved = !!q.data?.reserved;
 
   const list = !decoded ? [] : view === 'pendientes' ? decoded.pending : view === 'todas' ? decoded.actions : [];
@@ -55,6 +60,10 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
       <div className="panel-head"><h2>Acciones</h2><div className="spacer" />
         {decoded && <span className={`badge ${decoded.summary.pending ? 'badge-warning' : 'badge-success'}`} data-testid="vp-pending-count">{decoded.summary.pending} pendientes</span>}
       </div>
+      {canEdit && decoded && onQuickReview && toReview > 0 && <div className="panel-body quick-cta">
+        <button className="btn btn-primary btn-block" onClick={onQuickReview} data-testid="quick-review-open">Revisión rápida · {toReview}</button>
+        <div className="faint">Una acción a la vez con su clip en bucle: Enter si está bien, 1–5 para corregir, X si no es acción.</div>
+      </div>}
       <div className="panel-body stack">
         <VisionAlert error={err ?? q.error} />
         {!analyzed && <div className="faint">Analiza primero el video: las acciones se buscan sobre el balón y los jugadores detectados.</div>}
@@ -116,11 +125,11 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
                   {a.notes.length > 0 && <div className="faint">{a.notes.join(' · ')}</div>}
                   {(() => { const fl = a.flags.filter((f) => !a.reasons.some((r) => r.toLowerCase().includes(f))); return fl.length > 0 && <div className="faint">{fl.join(' · ')}</div>; })()}
                   {canEdit && <div className="review-buttons">
-                    {a.status !== 'confirmada' && <button className="btn btn-sm btn-tinted" onClick={() => review(a.id, 'confirm')} data-testid="review-confirm">Correcto</button>}
+                    {a.status !== 'confirmada' && <button className="btn btn-sm btn-tinted" onClick={() => review(a, confirmDecision(a))} data-testid="review-confirm">Correcto</button>}
                     {ACTION_KEYS.filter((k) => k !== a.visionClass).map((k) => (
-                      <button key={k} className="btn btn-sm" onClick={() => review(a.id, k)} title={`Es ${ACTION_LABEL[k].toLowerCase()}`}>{ACTION_LABEL[k]}</button>
+                      <button key={k} className="btn btn-sm" onClick={() => review(a, k)} title={`Es ${ACTION_LABEL[k].toLowerCase()}`}>{ACTION_LABEL[k]}</button>
                     ))}
-                    <button className="btn btn-sm btn-ghost" onClick={() => review(a.id, 'discard')} data-testid="review-discard">No es acción</button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => review(a, 'discard')} data-testid="review-discard">No es acción</button>
                     {(a.status === 'confirmada' || a.status === 'corregida') && <button className="btn btn-sm btn-ghost" onClick={() => review(a.id, null)}>Deshacer</button>}
                   </div>}
                 </div>}

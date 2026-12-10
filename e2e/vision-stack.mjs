@@ -173,6 +173,29 @@ try {
   }
   const s1 = await summary();
   step(`provisional statistics: ${s1.counted} actions count (automatic + reviewed), ${s1.pending} pending apart${s0.pending ? '; confirming one moved it into the numbers' : ''}`);
+  // «Revisión rápida»: one action at a time, its clip looping; Enter = correct, ← back, Esc closes. Each review keeps
+  // what the app predicted (pred), from which the per-action 90 % thresholds are measured.
+  await side.getByTestId('quick-review-open').click();
+  const qr = page.getByTestId('quick-review');
+  await qr.getByTestId('quick-card').waitFor();
+  const qTotal = Number(/de (\d+)/.exec(await qr.getByTestId('quick-progress').innerText())[1]);
+  const nReviews0 = Object.keys((await api('GET', `/api/vision/library/${vid}/actions`)).chain.reviews).length;
+  await page.keyboard.press('Enter');
+  if (qTotal > 1) await qr.getByTestId('quick-progress').getByText(`2 de ${qTotal}`).waitFor();
+  else await qr.getByTestId('quick-done').waitFor();
+  const rvs = (await api('GET', `/api/vision/library/${vid}/actions`)).chain.reviews;
+  const newest = Object.values(rvs).sort((a, b) => b.at.localeCompare(a.at))[0];
+  if (Object.keys(rvs).length !== nReviews0 + 1 || !newest.pred || typeof newest.pred.conf !== 'number') fail(`quick review saved: ${JSON.stringify(newest)}`);
+  const looping = await page.evaluate(() => !document.querySelector('[data-testid="video"]').paused);
+  await page.keyboard.press('ArrowLeft');
+  await qr.getByTestId('quick-progress').getByText(`1 de ${qTotal}`).waitFor();
+  await qr.getByText('Ya revisada').waitFor();
+  await shot('s04b-quick-review');
+  await page.keyboard.press('Escape');
+  await qr.waitFor({ state: 'detached' });
+  const calib = (await api('GET', '/api/vision/actions/calibration')).calibration;
+  if (calib.reviews < 1 || calib.target !== 0.9) fail(`calibration: ${JSON.stringify(calib)}`);
+  step(`«Revisión rápida»: ${qTotal} to look at (pending + automatic controls); Enter saved «${newest.decision}» with the prediction (${newest.pred.cls} ${Math.round(newest.pred.conf * 100)} %), clip ${looping ? 'playing' : 'paused'}; ← back shows «Ya revisada»; Esc closes; calibration counts ${calib.reviews} review(s)`);
   // This video was analysed before its calibration: the actions have no side, and the notes say what to do.
   await stats.getByTestId('stats-caveats').getByText(/acciones sin lado: .* reanaliza el video/).waitFor();
   await stats.getByTestId('stats-caveats').getByText(/^Defensas: el modelo no tiene esa clase/).waitFor();
@@ -316,6 +339,17 @@ try {
   const idC = ps.identities.identities[confirmTrack];
   if (idC.how !== 'lectura' || idC.number !== ntracks[confirmTrack].proposal.number) fail(`confirmed identity: ${JSON.stringify(idC)}`);
   step(`proposal confirmed: track #${confirmTrack} «${confirmText}» (how: lectura, number ${idC.number})`);
+  // «Revisión rápida de jugadores»: one proposal at a time (Enter yes, N no, → skip, Esc).
+  if (await pl.getByTestId('players-quick-open').isVisible()) {
+    const nq = Number(/· (\d+)/.exec(await pl.getByTestId('players-quick-open').innerText())[1]);
+    await pl.getByTestId('players-quick-open').click();
+    await pl.getByTestId('players-quick-card').getByText(/¿Es /).waitFor();
+    await page.keyboard.press('ArrowRight');
+    await pl.getByTestId('players-quick').getByText(`quedan ${nq - 1}`).waitFor();
+    await page.keyboard.press('Escape');
+    await pl.getByTestId('players-quick').waitFor({ state: 'detached' });
+    step(`«Revisión rápida de jugadores»: ${nq} proposals one at a time; → skipped one, Esc closed (nothing assigned)`);
+  } else step('«Revisión rápida de jugadores»: no other proposal matches the rosters');
   // Pick a player by tapping on the video, then name them from the roster.
   const frs = (await api('GET', `/api/vision/library/${vid}/frames?start=0&end=60000`)).frames.filter((f) => f.p.some((p) => p[0] === T));
   // A frame where the centre of that player is not inside anybody else's box (a tap picks the smallest box under it).
@@ -432,6 +466,10 @@ try {
   await page.getByTestId('evaluate-actions').click();
   await page.getByTestId('eval-summary').getByText(/Evaluado/).waitFor({ timeout: 900_000 });
   step('«Evaluar en mis videos»: the action model measured on the hand label (mAP50 and per-action precision / recall / F1 shown)');
+  await page.getByTestId('calibration-panel').getByText(/revisiones guardadas/).waitFor();
+  const calRows = await page.getByTestId('calibration-panel').locator('tbody tr').count();
+  await page.getByTestId('calibration-panel').getByText(/Sin medir · faltan/).first().waitFor();
+  step(`«Umbral al 90 % por acción»: ${calRows} actions listed, «sin medir» until 10 reviews each`);
   await shot('s05-validation');
 
   // ── Medir rendimiento ──

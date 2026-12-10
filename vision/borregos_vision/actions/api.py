@@ -12,7 +12,7 @@ from ..errors import VisionError
 from ..jobs import Jobs
 from ..pipeline import results
 from ..store import Paths
-from . import acceptance
+from . import acceptance, calibration
 from . import chain as chain_mod
 from . import engines, examples, job
 
@@ -90,7 +90,10 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
         js = [j for j in jobs.list() if j["kind"] == "actions" and j["params"].get("videoId") == vid]
         running = next((j for j in js if j["status"] in ("queued", "running")), None)
         last_err = next((j for j in js if j["status"] == "error"), None)
-        return {"chain": chain_mod.read(vdir), "job": running, "lastError": last_err.get("error") if last_err else None,
+        ch = chain_mod.read(vdir)
+        if ch:
+            ch["calibration"] = calibration.current(videos_dir)  # the app decodes with your measured thresholds
+        return {"chain": ch, "job": running, "lastError": last_err.get("error") if last_err else None,
                 "reserved": vid in examples.validation_videos(p), "examples": examples.list_examples(p, vid)}
 
     @r.post("/library/{vid}/actions")
@@ -111,7 +114,13 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     @r.put("/library/{vid}/actions/review")
     def put_review(vid: str, body: dict = Body(...)):
         d = body.get("decision")
-        return {"reviews": chain_mod.review(vdir_of(vid), str(body.get("id") or ""), None if d is None else str(d))}
+        pred = body.get("pred") if isinstance(body.get("pred"), dict) else None
+        return {"reviews": chain_mod.review(vdir_of(vid), str(body.get("id") or ""), None if d is None else str(d), pred)}
+
+    @r.get("/actions/calibration")
+    def get_calibration():
+        """Per action: your reviews, how many were right, and from what confidence it is right 9 times out of 10."""
+        return {"calibration": calibration.current(videos_dir)}
 
     @r.delete("/library/{vid}/actions")
     def delete_actions(vid: str):

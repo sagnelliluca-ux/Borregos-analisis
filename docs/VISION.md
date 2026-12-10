@@ -248,6 +248,39 @@ las acciones que ve. **Nada se guarda sin el scouter.** (`vision/borregos_vision
   «Medir rendimiento», números) espera a que termine.
 - Al terminar, `<video>.vision/vivo.json` guarda lo que vio la sesión y la calibración queda en el video.
 
+## Revisión rápida y umbral al 90 % (tus revisiones)
+
+**Revisión rápida** (reproductor → Acciones → «Revisión rápida · N»): una acción a la vez bajo el video, con su clip
+en bucle (1,5 s antes del toque a 0,8 s después). Teclas: **Enter** correcto · **1–5** es otra acción (Bloqueo,
+Defensa / recepción, Saque, Colocación, Ataque) · **X** no es acción · **←** anterior · **→** saltar · **Espacio**
+pausa · **Esc** cerrar. Al decidir pasa sola a la siguiente. La cola es cada acción pendiente y unas pocas
+automáticas como **control**: hasta 3 por acción que aún no está medida (así llega antes a sus 10 revisiones) y 1 por
+acción medida con 5 o más automáticas en el video (para que el acierto de lo automático se siga comprobando); como
+mucho 6 de control por video. «Correcto» guarda la acción que viste aunque las reglas del rally la hayan cambiado
+respecto al modelo.
+
+**Umbral medido.** Cada revisión guarda lo que la app había dicho antes de que miraras (`reviews[id].pred`: acción y
+confianza; una segunda revisión conserva la primera predicción). Sobre todos tus videos
+(`vision/borregos_vision/actions/calibration.py`), por acción, se ordenan las predicciones revisadas por confianza y
+el umbral es la confianza más baja desde la que acertó **al menos el 90 %**, con **al menos 10** revisiones por
+encima. En el decodificador (`decodeChain`) ese umbral sustituye a la regla por defecto (confianza 0,5 y margen
+0,15): arriba queda automática, abajo va a revisión con «Por debajo de tu umbral medido (N %)». Sin 10 revisiones,
+rige la regla por defecto y la acción figura «sin medir». Con 10 o más pero sin ninguna confianza que llegue al
+90 %, **toda** esa acción va a revisión («aún no acierta el 90 %»). Las reglas del rally (secuencia, dos jugadores
+cerca, motores en desacuerdo, defensa sin cubrir) siguen enviando a revisión aparte del umbral. El umbral también se
+aplica a las sugerencias en vivo. La tabla está en Visión → Modelos → Validación → «Umbral al 90 % por acción».
+
+Lo que esto garantiza y lo que no: el 90 % se mide en lo que tú revisaste, así que es tan bueno como esa muestra
+(por eso la revisión rápida incluye controles de lo automático). No hace que el modelo acierte más: decide qué se
+acepta solo y qué te pregunta. Para que acierte más hay que reentrenar con tus correcciones (requiere tus cifras de
+GPU de «Medir rendimiento»; no se ha empezado).
+
+**Revisión rápida de jugadores** (panel Jugadores → «Revisión rápida de jugadores · N»): primero las sugerencias
+«¿es el mismo jugador?», después las lecturas de número que coinciden con un jugador de la plantilla del color.
+**Enter** sí · **N** no · **→** saltar · **Esc** cerrar, con los recortes leídos a la vista. «Aceptarlas todas»
+acepta de una vez las lecturas claras (90 % o más de los votos y 3 o más lecturas; es el voto de la lectura, no un
+acierto medido) solo cuando pulsas el botón. Mientras la revisión de acciones está abierta, ella tiene las teclas.
+
 ## Validación en tus videos
 
 En el reproductor → Acciones activa «Reservado para validación» y etiqueta acciones (pausa en el toque y toca al
@@ -315,12 +348,12 @@ Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de b
 
 | Prueba | Resultado |
 |---|---|
-| Servicio Python (`pytest`), con la visión en vivo (grabación que crece leída con FFmpeg, compuerta del estado de juego, toque → candidato, eventos, una cámara a la vez, cola de GPU en espera, precarga, rallies partidos por saltos), «Jugadores» (lectura y voto por seguimiento, recortes, colores, confirmar / descartar / «no es el mismo», conflicto del mismo jugador a la vez, sugerencia de continuación, traslado al reanalizar, borrado) y el registro de aceptación (respaldo obligatorio, un lote a la vez, deshacer solo el último, saltos): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU | 43 ✔ |
-| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV); aceptación (ganador deducido, operaciones de un rally, calificación que termina el rally, pendientes y lados, lote con umbral y fin de set, rally siguiente, posición exacta en el video, «sin calificar» fuera de intentos; jugador solo si su equipo es el del lado, también en el lote; en vivo: cadena por eventos con huecos detectados, sugerencias con equipo por el lado del saque y jugador por número, sin duplicar lo registrado) | 111 ✔ |
+| Servicio Python (`pytest`), con la visión en vivo (grabación que crece leída con FFmpeg, compuerta del estado de juego, toque → candidato, eventos, una cámara a la vez, cola de GPU en espera, precarga, rallies partidos por saltos), «Jugadores» (lectura y voto por seguimiento, recortes, colores, confirmar / descartar / «no es el mismo», conflicto del mismo jugador a la vez, sugerencia de continuación, traslado al reanalizar, borrado) y el registro de aceptación (respaldo obligatorio, un lote a la vez, deshacer solo el último, saltos): descarga parcial del ZIP (rangos, aviso de Drive, cuota), huellas y tipo de modelo, importación manual, migración con respaldo, componentes, análisis con modelos falsos (filtro de cancha, ventanas de estado de juego, correcciones que sobreviven al reanálisis), calibración automática, segmentos y rallies, acciones con la compuerta, validación; y el análisis completo con modelos diminutos reales en CPU; GPU con nombre de PyTorch; umbral al 90 % por acción desde tus revisiones (predicción guardada, empates, mínimo de 10) | 46 ✔ |
+| Dominio (`vitest`): decodificador con las reglas del rally, contactos fuera de juego apartados, defensa sin cubrir; estadística provisional (qué cuenta, revisiones, rallies, avisos, clip y CSV); aceptación (ganador deducido, operaciones de un rally, calificación que termina el rally, pendientes y lados, lote con umbral y fin de set, rally siguiente, posición exacta en el video, «sin calificar» fuera de intentos; jugador solo si su equipo es el del lado, también en el lote; en vivo: cadena por eventos con huecos detectados, sugerencias con equipo por el lado del saque y jugador por número, sin duplicar lo registrado; umbral medido por acción en lugar de la regla por defecto, «sin medir» y «no llega»; cola de la revisión rápida con controles, predicción guardada y «correcto» que conserva la acción vista) | 113 ✔ |
 | Contrato de la API contra **Node y Rust**, con `extras.auto` (válido, clave extra, confianza, revisión, origen, lote, ms) y la visión en vivo (apagada de inicio, encender / apagar, campos y cámara no válidos) | 90 ✔ en ambos |
 | API Node (`vitest`), incluido el reenvío al servicio Python real (estado del stack, importación multipart, propiedad por organización, errores con su forma) y la visión en vivo del servidor (precarga, sesión con la grabación, una cámara, eventos en orden, fin antes del remux) | 37 ✔ |
-| Servidor Rust (`cargo test`): código embebido completo (con `players/`, `livevision/` y la aceptación) y sin los archivos eliminados; estado de la visión en vivo | 5 ✔ |
-| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), aceptación en el partido (lados indicados a mano, inicio de set, punto, `extras.auto`, informe con «sin calificar», deshacer con anulaciones, lote apagado de inicio y su motivo de parada, saltar y recuperar), **jugadores** (ficha de EasyOCR con licencia y origen, «Leer números y colores» sin identificar a nadie, color → equipo, confirmar una lectura con la plantilla, «Elegir tocando en el video» y asignar desde la plantilla, mismo jugador a la vez rechazado, la aceptación escribe al jugador con su lado, nombre en la lista de acciones), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
+| Servidor Rust (`cargo test`): código embebido completo (con `players/`, `livevision/`, la aceptación y la calibración de revisiones) y sin los archivos eliminados; estado de la visión en vivo | 5 ✔ |
+| E2E en el navegador (`e2e/vision-stack.mjs`, servidor Node, 7 s de un partido real): fichas y licencias, ZIP inválido rechazado, análisis por lotes, barra de estado de juego y corrección, calibración, acciones con estado de juego, etiqueta de validación tocando al jugador, «Evaluar en mis videos», estadística provisional (una revisión mueve la cifra, cifra → momentos → clips reproducidos uno tras otro, lista de reproducción guardada y visible en Análisis de video, CSV), aceptación en el partido (lados indicados a mano, inicio de set, punto, `extras.auto`, informe con «sin calificar», deshacer con anulaciones, lote apagado de inicio y su motivo de parada, saltar y recuperar), **jugadores** (ficha de EasyOCR con licencia y origen, «Leer números y colores» sin identificar a nadie, color → equipo, confirmar una lectura con la plantilla, «Elegir tocando en el video» y asignar desde la plantilla, mismo jugador a la vez rechazado, la aceptación escribe al jugador con su lado, nombre en la lista de acciones), **revisión rápida** (Enter guarda la revisión con la predicción, ← muestra «Ya revisada», Esc cierra; la de jugadores salta con → y no asigna a nadie; tabla «Umbral al 90 %» con «sin medir»), «Medir rendimiento» (11 etapas), borrado, teléfono | ✔ |
 | E2E en vivo (`e2e/vision-live.mjs`, servidor Node, cámara del computador simulada con un partido real): encender en el centro de partido con una cámara guardada, precarga de modelos, la tira «Cámara» del controlador, grabar, la sesión sigue la grabación y termina antes del remux, sugerencia en el controlador, sugerencia sin equipo que pide equipo y jugador, un toque + resultado guarda la acción con `extras.auto` «confirmada», no se vuelve a sugerir, fin de la sesión, apagar | ✔ |
 
 La e2e encontró un error anterior a esta fase: con el zoom de la interfaz (tipografía ampliada), tocar a un jugador

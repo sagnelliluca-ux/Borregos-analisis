@@ -9,6 +9,7 @@ import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsS
 import { GameStateBar } from '../../components/vision/GameStateBar';
 import { ProvisionalStatsPanel, type SeqClip } from '../../components/vision/ProvisionalStatsPanel';
 import { AcceptPanel } from '../../components/vision/AcceptPanel';
+import { QuickReview } from '../../components/vision/QuickReview';
 import { PlayersPanel } from '../../components/vision/PlayersPanel';
 import { AnalysisError } from '../../components/vision/LibraryVision';
 import { useAuth } from '../../lib/auth';
@@ -77,18 +78,33 @@ export function VisionPlayerPage() {
     setErr(null); setBusy(true);
     try { await fn(); await an.refetch(); void qc.invalidateQueries({ queryKey: ['vision-analyses'] }); } catch (e) { setErr(e); } finally { setBusy(false); }
   };
-  const seek = (ms: number) => { setSeq(null); player.current?.pause(); player.current?.seek(ms); };
+  const seek = (ms: number) => { setSeq(null); loopRef.current = null; player.current?.pause(); player.current?.seek(ms); };
+  // «Revisión rápida»: one action at a time, its clip looping.
+  const [quick, setQuick] = useState(false);
+  const loopRef = useRef<{ startMs: number; endMs: number } | null>(null);
+  const playLoop = useCallback((startMs: number, endMs: number) => {
+    setSeq(null); seqRef.current = null;
+    loopRef.current = { startMs, endMs };
+    player.current?.seek(startMs);
+    void player.current?.play();
+  }, []);
+  const togglePlay = useCallback(() => { const v = player.current?.el; if (!v) return; if (v.paused) void player.current?.play(); else player.current?.pause(); }, []);
+  const openQuick = () => { setQuick(true); stage.current?.scrollIntoView({ block: 'start' }); };
+  const closeQuick = () => { setQuick(false); loopRef.current = null; player.current?.pause(); };
   // Clips played one after the other (a number of the provisional statistics): each from its start to its end.
   const [seq, setSeq] = useState<{ clips: SeqClip[]; i: number } | null>(null);
   const seqRef = useRef(seq);
   seqRef.current = seq;
   const playClips = (clips: SeqClip[]) => {
     if (!clips.length) return;
+    loopRef.current = null;
     setSeq({ clips, i: 0 });
     player.current?.seek(clips[0]!.startMs);
     void player.current?.play();
   };
   const onTime = (ms: number) => {
+    const lp = loopRef.current;
+    if (lp && (ms >= lp.endMs || ms < lp.startMs - 500)) { player.current?.seek(lp.startMs); return; }
     const q = seqRef.current;
     if (!q) return;
     const c = q.clips[q.i]!;
@@ -115,6 +131,8 @@ export function VisionPlayerPage() {
             {a && video && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
               marks={marks} pick={picking} names={who} onPick={(pp) => { if (pickFor === 'player') setFocusTrack(pp.track); else setPicked(pp); setPickFor(null); }} />}
           </div>
+          {quick && actQ.data?.chain && <QuickReview key={actQ.data.chain.createdAt} videoId={id} chain={actQ.data.chain} who={who}
+            playLoop={playLoop} togglePlay={togglePlay} onClose={closeQuick} onError={setErr} />}
           {seq && <div className="alert alert-info row-wrap" data-testid="vp-seq">Clip {seq.i + 1} de {seq.clips.length} · {seq.clips[seq.i]!.label}<div className="spacer" />
             <button className="btn btn-sm btn-ghost" onClick={() => { setSeq(null); player.current?.pause(); }}>Detener</button></div>}
           {a && <GameStateBar videoId={id} gs={an.data?.gameState ?? null} durationMs={a.video.durationMs ?? 0} canEdit={canEdit}
@@ -153,8 +171,9 @@ export function VisionPlayerPage() {
             </div>
           </section>
           {st && <ActionsSide who={who} videoId={id} label={video?.label ?? 'video'} canEdit={canEdit} analyzed={!!a}
-            seekAndPlay={(ms) => { player.current?.seek(ms); void player.current?.play(); }}
-            picking={pickFor === 'example'} onPicking={(on) => { setPickFor(on ? 'example' : null); setPicked(null); if (on) { player.current?.pause(); stage.current?.scrollIntoView({ block: 'center' }); } }} picked={picked} onPickedDone={() => setPicked(null)} />}
+            seekAndPlay={(ms) => { loopRef.current = null; player.current?.seek(ms); void player.current?.play(); }}
+            picking={pickFor === 'example'} onPicking={(on) => { setPickFor(on ? 'example' : null); setPicked(null); if (on) { player.current?.pause(); stage.current?.scrollIntoView({ block: 'center' }); } }} picked={picked} onPickedDone={() => setPicked(null)}
+            onQuickReview={canEdit ? openQuick : undefined} />}
           {a && <>
             <section className="panel">
               <div className="panel-head"><h2>Capas</h2></div>

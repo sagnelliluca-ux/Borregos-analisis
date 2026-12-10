@@ -32,6 +32,7 @@ import numpy as np
 
 from .. import components, gamestate, stack
 from ..actions import contacts, detector, engines
+from ..actions import calibration as action_calibration
 from ..actions import chain as chain_mod
 from ..actions import job as actions_job
 from ..errors import VisionError
@@ -231,7 +232,9 @@ class Session:
         self._chain_head.update({
             "engine": {"mode": "combined", "detector": ({k: v for k, v in dinfo[0].items() if k in ("key", "label", "sha256", "imgsz")} if dinfo else None),
                        "detectors": dinfo, "digCovered": False, "gameState": {"sha256": self.gs.sha256, "rallies": 0} if self.gs else None},
-            "view": self.view, "calibrated": bool(self.cal), "reliability": self.rel, "flags": flags})
+            "view": self.view, "calibrated": bool(self.cal), "reliability": self.rel, "flags": flags,
+            # Your measured thresholds (actions/calibration.py): live suggestions are automatic or doubtful as in the Videoteca.
+            "calibration": action_calibration.current(self.videos_dir)})
         self._set(models=models, notes=notes)
 
     def _decode(self) -> None:

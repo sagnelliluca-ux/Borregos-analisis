@@ -57,7 +57,9 @@ def write(vdir: Path, chain: dict) -> dict:
     return chain
 
 
-def review(vdir: Path, cid: str, decision: str | None) -> dict:
+def review(vdir: Path, cid: str, decision: str | None, pred: dict | None = None) -> dict:
+    """Your decision on a candidate. `pred`: what the app had predicted before you looked (action and confidence),
+    kept for the calibration of your reviews (actions/calibration.py)."""
     with LOCK:
         ch = read(vdir)
         if not ch:
@@ -68,7 +70,12 @@ def review(vdir: Path, cid: str, decision: str | None) -> dict:
         if decision is None:
             reviews.pop(cid, None)
         elif decision in DECISIONS:
-            reviews[cid] = {"decision": decision, "at": now_iso()}
+            def valid(x) -> bool:
+                return isinstance(x, dict) and x.get("cls") in ACTION_CLASSES and isinstance(x.get("conf"), (int, float)) and 0 <= x["conf"] <= 1
+            old = (reviews.get(cid) or {}).get("pred")
+            p = pred if valid(pred) else old  # a second review keeps the first prediction (what you saw before any review)
+            ok = valid(p)
+            reviews[cid] = {"decision": decision, "at": now_iso(), **({"pred": {"cls": p["cls"], "conf": round(float(p["conf"]), 4)}} if ok else {})}
         else:
             raise VisionError("bad_param", "Decisión desconocida.")
         write_json(path(vdir), ch)

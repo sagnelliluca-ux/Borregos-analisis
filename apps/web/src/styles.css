@@ -1515,3 +1515,18 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .detector-checks { display: grid; gap: 4px; }
 .detector-checks .check { display: flex; gap: 6px; align-items: baseline; }
 .opinions { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+
+/* «Revisión rápida»: one action (or one player proposal) at a time, with keys. */
+.quick-cta { display: grid; gap: 6px; padding-top: 0; }
+.quick-review { border: 1px solid var(--accent); }
+.quick-review.quick-players { border-radius: 12px; padding: 12px; }
+.quick-bar { height: 4px; background: var(--border); }
+.quick-bar > i { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.quick-card { display: grid; gap: 8px; }
+.quick-q { font-size: 22px; line-height: 1.25; }
+.quick-q b { color: var(--accent); }
+.quick-keys { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.quick-keys kbd { margin-left: 4px; }
+.quick-keys .btn kbd:first-child { margin-left: 0; margin-right: 4px; }
+.btn-primary kbd { background: rgba(255,255,255,.18); color: inherit; border-color: rgba(255,255,255,.35); }
+.btn-block { width: 100%; justify-content: center; }

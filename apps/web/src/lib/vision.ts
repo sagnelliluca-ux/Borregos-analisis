@@ -287,8 +287,12 @@ export const actionsApi = {
     reserved: boolean; examples: ActionExample[] }>('GET', `/library/${videoId}/actions`),
   detect: (videoId: string, o: { engine: ActionEngine; scanFps?: number; label?: string }) =>
     call<{ job: Job; existing?: boolean }>('POST', `/library/${videoId}/actions`, o),
-  review: (videoId: string, id: string, decision: import('@volleyscope/domain').ReviewDecision | null) =>
-    call<{ reviews: Record<string, unknown> }>('PUT', `/library/${videoId}/actions/review`, { id, decision }),
+  /** `pred`: what the app predicted before you looked (kept for the calibration of your reviews). */
+  review: (videoId: string, id: string, decision: import('@volleyscope/domain').ReviewDecision | null,
+    pred?: { cls: ActionKey; conf: number } | null) =>
+    call<{ reviews: Record<string, unknown> }>('PUT', `/library/${videoId}/actions/review`, { id, decision, ...(pred ? { pred } : {}) }),
+  /** Per action, over all your reviews: how often it was right and from what confidence it is right 9 times out of 10. */
+  calibration: () => call<{ calibration: import('@volleyscope/domain').VisionCalibration }>('GET', '/actions/calibration'),
   deleteActions: (videoId: string) => call<{ ok: true }>('DELETE', `/library/${videoId}/actions`),
 };
 

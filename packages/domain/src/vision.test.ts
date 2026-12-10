@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedAfter, decodeChain, type VisionCandidate, type VisionChain, type VisionClass } from './vision.js';
+import { allowedAfter, confirmDecision, decodeChain, predictionOf, reviewQueue, type VisionCandidate, type VisionChain, type VisionClass } from './vision.js';
 
 let n = 0;
 const cand = (side: 'near' | 'far' | null, scores: Partial<Record<VisionClass, number>> | null, extra: Partial<VisionCandidate> = {}): VisionCandidate => {
@@ -167,5 +167,53 @@ describe('vision decoder: the rally rules of flow.ts decide the sequence', () =>
     // Without rallies at all, the out-of-play contacts still stay out of the sequence.
     const d2 = decodeChain({ ...c, rallies: [] });
     expect(d2.actions.map((a) => a.id)).toEqual([serve.id, rec.id]);
+  });
+
+  it('your measured thresholds replace the default confidence rule, per action', () => {
+    const cal = (thresholds: Partial<Record<VisionClass, number>>, perClass: Record<string, number> = {}): VisionChain['calibration'] => ({
+      target: 0.9, minSamples: 10, reviews: 0, thresholds,
+      perClass: Object.fromEntries(Object.entries(perClass).map(([k, n]) => [k, { reviews: n, right: 0, precision: 0, threshold: null, precisionAbove: null, above: 0, missing: 0 }])),
+    });
+    const mk = () => [cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set', 0.45)), cand('far', hi('spike', 0.7))];
+    // Without reviews: the default rule (0.5) sends the 0.45 set to review; nothing is measured.
+    const plain = decodeChain(chain(mk()));
+    expect(plain.actions[2]!.reasons).toContain('Confianza baja');
+    expect(plain.actions.every((a) => a.calibration === 'sin-medir')).toBe(true);
+    // Measured: sets are right 9 of 10 times from 0.4 → automatic; attacks only from 0.8 → the 0.7 one goes to review.
+    const c = chain(mk());
+    c.calibration = cal({ set: 0.4, spike: 0.8 });
+    const d = decodeChain(c);
+    expect(d.actions[2]).toMatchObject({ status: 'auto', calibration: 'medida' });
+    expect(d.actions[3]).toMatchObject({ status: 'pendiente', calibration: 'medida' });
+    expect(d.actions[3]!.reasons).toContain('Por debajo de tu umbral medido (80 %)');
+    // Enough reviews but never 90 % right: every action of that kind goes to review, even a confident one.
+    const c2 = chain([cand('near', hi('serve', 0.97)), cand('far', hi('defense'))]);
+    c2.calibration = cal({}, { serve: 14 });
+    const d2 = decodeChain(c2);
+    expect(d2.actions[0]).toMatchObject({ status: 'pendiente', calibration: 'bajo-objetivo' });
+    expect(d2.actions[0]!.reasons[0]).toMatch(/aún no acierta el 90 %/);
+    expect(d2.actions[1]).toMatchObject({ status: 'auto', calibration: 'sin-medir' });
+  });
+
+  it('quick review: every pending action plus a few automatic ones as a control, in video order', () => {
+    const cs = [cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set', 0.45)), cand('far', hi('spike')),
+      cand('near', hi('serve')), cand('far', hi('defense')), cand('far', hi('set')), cand('far', hi('spike'))];
+    const c = chain(cs);
+    c.rallies = [{ startMs: cs[0]!.ms, endMs: cs[3]!.ms, ids: cs.slice(0, 4).map((x) => x.id) }, { startMs: cs[4]!.ms, endMs: cs[7]!.ms, ids: cs.slice(4).map((x) => x.id) }];
+    const d = decodeChain(c);
+    const q = reviewQueue(d, null);
+    expect(q.filter((x) => !x.control).map((x) => x.id)).toEqual([cs[2]!.id]);          // the 0.45 set
+    // Nothing measured yet: automatic ones of each action are checked too (two serves, two receptions…).
+    expect(q.filter((x) => x.control).length).toBe(6);
+    expect(q.map((x) => d.actions.find((a) => a.id === x.id)!.ms)).toEqual([...q.map((x) => d.actions.find((a) => a.id === x.id)!.ms)].sort((a, b) => a - b));
+    // All measured: only the pending one (fewer than 5 automatic per action: no control).
+    const all = { target: 0.9, minSamples: 10, reviews: 50, perClass: {}, thresholds: { block: 0.5, defense: 0.5, serve: 0.5, set: 0.5, spike: 0.5 } };
+    expect(reviewQueue(decodeChain({ ...c, calibration: all }), all)).toEqual([{ id: cs[2]!.id, control: false }]);
+    // What is kept with the review, and «correct» keeps the action you saw even when the sequence changed it.
+    const a = d.actions[2]!;
+    expect(predictionOf(a)).toEqual({ cls: 'set', conf: 0.45 });
+    expect(confirmDecision(a)).toBe('confirm');
+    expect(confirmDecision({ ...a, visionClass: 'spike' })).toBe('spike');
+    expect(predictionOf({ ...a, status: 'confirmada' })).toBeNull();
   });
 });
