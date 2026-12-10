@@ -11,7 +11,7 @@ import { fmtDateTime } from '../lib/i18n';
 
 interface MatchRow {
   id: string; scheduledAt: string; competition: string | null; venue: string | null; status: string; opCount: number;
-  homeName: string; awayName: string; homeColor: string; awayColor: string; bestOf: number;
+  homeName: string; awayName: string; homeColor: string; awayColor: string; bestOf: number; seasonId?: string | null;
 }
 
 const STATUS: Record<string, string> = { scheduled: 'Programado', live: 'En vivo', finished: 'Terminado', abandoned: 'Suspendido' };
@@ -25,6 +25,13 @@ export function MatchesPage() {
   // Results replayed from the event logs with the same reducer as every device (no server change needed).
   const played = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<{ played: PlayedRaw[] }>('/dashboard') });
   const results = useMemo(() => new Map(summarize(played.data?.played ?? [], null).summaries.map((m) => [m.id, m])), [played.data]);
+  // The working season (selected at the top); a match without season shows in every season.
+  const { season } = useSeason();
+  const [allSeasons, setAllSeasons] = useState(false);
+  const all = q.data?.matches ?? [];
+  const inSeason = (m: MatchRow) => !season || !m.seasonId || m.seasonId === season.id;
+  const shown = allSeasons ? all : all.filter(inSeason);
+  const hidden = all.length - all.filter(inSeason).length;
   return (
     <div className="page">
       <PageHeader eyebrow="Partidos" title="Partidos" subtitle="Crea un partido, abre su pantalla en vivo y conecta celulares o iPad para el scouting."
@@ -34,11 +41,15 @@ export function MatchesPage() {
         </>} />
       <ErrorAlert error={q.error} />
       <div className="panel">
-        {q.isLoading ? <div className="panel-body"><div className="skeleton" style={{ height: 160 }} /></div> : !q.data?.matches.length ? <div className="empty"><b>Aún no hay partidos</b>Crea el primero para empezar a registrar estadísticas.</div> : (
+        {season && hidden > 0 && <div className="panel-body season-note" data-testid="matches-season-note">
+          {allSeasons ? <>Todas las temporadas. </> : <>Partidos de la temporada {season.name}. {hidden === 1 ? 'Hay 1 partido' : `Hay ${hidden} partidos`} de otras temporadas. </>}
+          <button type="button" className="link" onClick={() => setAllSeasons(!allSeasons)} data-testid="matches-all-seasons">{allSeasons ? `Ver solo ${season.name}` : 'Ver todas las temporadas'}</button></div>}
+        {q.isLoading ? <div className="panel-body"><div className="skeleton" style={{ height: 160 }} /></div> : !all.length ? <div className="empty"><b>Aún no hay partidos</b>Crea el primero para empezar a registrar estadísticas.</div>
+          : !shown.length ? <div className="empty"><b>No hay partidos en {season?.name}</b>Crea uno o cambia de temporada arriba.</div> : (
           <table className="table">
             <thead><tr><th>Fecha</th><th>Partido</th><th>Resultado</th><th>Estado</th><th className="right">Eventos</th><th /></tr></thead>
             <tbody>
-              {q.data.matches.map((m) => {
+              {shown.map((m) => {
                 const r = results.get(m.id);
                 const ended = m.status === 'live' && r?.phase === 'finished';
                 return (

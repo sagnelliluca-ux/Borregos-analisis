@@ -27,10 +27,11 @@ async fn dashboard(State(s): State<St>, u: User) -> ApiResult<Json<Value>> {
         FROM teams t WHERE t.org_id=?1 AND t.archived_at IS NULL ORDER BY t.is_own_team DESC, t.name COLLATE NOCASE LIMIT 8", [org],
         &[("id", S), ("name", S), ("shortName", S), ("color", S), ("isOwnTeam", B), ("rosterSize", I)])?;
     let since = (chrono::Utc::now() - chrono::Duration::hours(6)).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-    let upcoming = db::all(&c, "SELECT m.id, m.scheduled_at, m.competition, m.venue, h.name, a.name, h.color, a.color
+    // Up to 30: the app shows the first 5 of the working season (any season can be the selected one).
+    let upcoming = db::all(&c, "SELECT m.id, m.scheduled_at, m.competition, m.venue, h.name, a.name, h.color, a.color, m.season_id
         FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
-        WHERE m.org_id=?1 AND m.status='scheduled' AND m.scheduled_at >= ?2 ORDER BY m.scheduled_at LIMIT 5", (org, &since),
-        &[("id", S), ("scheduledAt", S), ("competition", S), ("venue", S), ("homeName", S), ("awayName", S), ("homeColor", S), ("awayColor", S)])?;
+        WHERE m.org_id=?1 AND m.status='scheduled' AND m.scheduled_at >= ?2 ORDER BY m.scheduled_at LIMIT 30", (org, &since),
+        &[("id", S), ("scheduledAt", S), ("competition", S), ("venue", S), ("homeName", S), ("awayName", S), ("homeColor", S), ("awayColor", S), ("seasonId", S)])?;
     let mut played = db::all(&c, "SELECT m.id, m.scheduled_at, m.competition, m.status, m.season_id, m.best_of, m.set_points, m.tiebreak_points,
           h.name, a.name, h.short_name, a.short_name, h.color, a.color, h.is_own_team, a.is_own_team, d.definition
         FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id LEFT JOIN coding_dictionaries d ON d.id = m.dictionary_id

@@ -18,14 +18,16 @@ const fmtBytes = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Mat
 export function VideoLibraryPage() {
   const vapi = useMemo(() => videoApi(), []);
   const { canEdit } = useAuth();
-  const { seasons } = useSeason();
+  const { seasons, season: working } = useSeason();
   const qc = useQueryClient();
   const videos = useQuery({ queryKey: ['videos'], queryFn: () => vapi.videos(), refetchInterval: (q) => (q.state.data?.videos.some((v) => v.status === 'processing') ? 2000 : false) });
   const exportsQ = useQuery({ queryKey: ['exports'], queryFn: () => vapi.exports(), refetchInterval: (q) => (q.state.data?.exports.some((e) => e.status === 'queued' || e.status === 'running') ? 1500 : false) });
   const clips = useQuery({ queryKey: ['clips'], queryFn: () => vapi.clips() });
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
-  const [season, setSeason] = useState('all');
+  // Starts on the working season selected at the top, and follows it when it changes («Todas» stays available).
+  const [season, setSeason] = useState(working?.id ?? 'all');
+  useEffect(() => { if (working) setSeason(working.id); }, [working?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [source, setSource] = useState<'all' | VideoInfo['source']>('all');
   const [err, setErr] = useState<unknown>(null);
 

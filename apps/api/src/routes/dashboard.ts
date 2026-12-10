@@ -28,10 +28,11 @@ export default async function dashboardRoutes(app: FastifyInstance) {
         [org],
       ),
       app.db.query(
+        // Up to 30: the app shows the first 5 of the working season (any season can be the selected one).
         `SELECT m.id, m.scheduled_at AS "scheduledAt", m.competition, m.venue,
-                h.name AS "homeName", a.name AS "awayName", h.color AS "homeColor", a.color AS "awayColor"
+                h.name AS "homeName", a.name AS "awayName", h.color AS "homeColor", a.color AS "awayColor", m.season_id AS "seasonId"
          FROM matches m JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
-         WHERE m.org_id=$1 AND m.status='scheduled' AND m.scheduled_at >= now() - interval '6 hours' ORDER BY m.scheduled_at LIMIT 5`,
+         WHERE m.org_id=$1 AND m.status='scheduled' AND m.scheduled_at >= now() - interval '6 hours' ORDER BY m.scheduled_at LIMIT 30`,
         [org],
       ),
       app.db.query(

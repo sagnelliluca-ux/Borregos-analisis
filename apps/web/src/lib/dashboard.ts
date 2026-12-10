@@ -38,7 +38,8 @@ export function summarize(played: PlayedRaw[], seasonId: string | null) {
     liveMatches: all.filter((m) => m.status === 'live' && m.phase !== 'finished').slice(0, 3),
     unclosedMatches: all.filter((m) => m.status === 'live' && m.phase === 'finished').slice(0, 5),
     summaries: all,
-    recentMatches: all.filter((m) => m.status === 'finished').slice(0, 6),
+    // The working season only (a match without season is shown in every season).
+    recentMatches: all.filter((m) => m.status === 'finished' && (!seasonId || !m.seasonId || m.seasonId === seasonId)).slice(0, 6),
     seasonRecord: record,
   };
 }

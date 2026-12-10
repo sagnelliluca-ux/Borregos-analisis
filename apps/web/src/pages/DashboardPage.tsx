@@ -4,6 +4,7 @@ import { summarize, type PlayedRaw, type Summary } from '../lib/dashboard';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useSeason } from '../lib/season';
 import { BRAND } from '../lib/brand';
 import { fmtDate, fmtDateTime, greeting } from '../lib/i18n';
 import { AnimatedNumber, BrandLogo, ErrorAlert, Icon, PageHeader } from '../components/ui';
@@ -19,7 +20,7 @@ interface Dashboard {
   counts: { teams: number; players: number; matches: number; analyzedMatches: number };
   currentSeason: { id: string; name: string } | null;
   teams: { id: string; name: string; shortName: string; color: string; isOwnTeam: boolean; rosterSize: number }[];
-  upcomingMatches: { id: string; scheduledAt: string; competition: string | null; venue: string | null; homeName: string; awayName: string; homeColor: string; awayColor: string }[];
+  upcomingMatches: { id: string; scheduledAt: string; competition: string | null; venue: string | null; homeName: string; awayName: string; homeColor: string; awayColor: string; seasonId?: string | null }[];
   liveMatches: Summary[];
   unclosedMatches: Summary[];
   recentMatches: Summary[];
@@ -28,13 +29,17 @@ interface Dashboard {
 
 export function DashboardPage() {
   const { user, canEdit } = useAuth();
+  const { season } = useSeason();
   const q = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<DashboardRaw>('/dashboard'), refetchInterval: 30_000 });
   const { error, isLoading } = q;
+  // Everything on this page is of the working season selected at the top (the server only knows today's season).
   const data = useMemo<Dashboard | undefined>(() => {
     if (!q.data) return undefined;
     const { played, ...rest } = q.data;
-    return { ...rest, ...summarize(played, rest.currentSeason?.id ?? null) };
-  }, [q.data]);
+    const current = season ? { id: season.id, name: season.name } : rest.currentSeason;
+    const upcomingMatches = rest.upcomingMatches.filter((m) => !current || !m.seasonId || m.seasonId === current.id).slice(0, 5);
+    return { ...rest, currentSeason: current as typeof rest.currentSeason, upcomingMatches, ...summarize(played, current?.id ?? null) };
+  }, [q.data, season]);
   const first = user?.displayName.split(' ')[0] ?? '';
 
   const steps = data && [
