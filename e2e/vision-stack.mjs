@@ -351,7 +351,7 @@ try {
   // The same player on another track at the same time is refused.
   const clash = Object.keys(ps.spans).map(Number).find((k) => k !== T && !ps.identities.identities[k] && ps.spans[k].startMs < ps.spans[T].endMs && ps.spans[k].endMs > ps.spans[T].startMs);
   if (clash != null) {
-    const r = await page.evaluate(async ([vid, k, body]) => (await fetch(`/api/vision/library/${vid}/players/tracks/${k}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status, [vid, clash, { playerId: idT.playerId, number: idT.number, team: idT.team, how: 'manual' }]);
+    const r = await page.evaluate(async ([vid, k, body]) => (await fetch(`/api/vision/library/${vid}/players/tracks/${k}`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-vision': '1' }, body: JSON.stringify(body) })).status, [vid, clash, { playerId: idT.playerId, number: idT.number, team: idT.team, how: 'manual' }]);
     if (r !== 409) fail(`same player on two tracks at the same time: HTTP ${r}`);
   }
   // Suggestions to join a track that was cut (none is fine: this clip may not have any).
@@ -396,7 +396,7 @@ try {
   const named = new Set(arows.filter((r) => r.track != null && ps.identities.identities[r.track]?.playerId).map((r) => r.ms));
   const wrong = dacts.filter((o) => !named.has(o.payload.extras.auto.ms) && o.payload.playerId !== null);
   if (wrong.length) fail(`actions of unidentified tracks got a player: ${JSON.stringify(wrong.map((o) => o.payload))}`);
-  step(`«Aceptar el rally» with names: the action at ${(tgt.ms / 1000).toFixed(1)} s written for ${label} (Borregos, side from the player); ${dacts.length - 1} others as before`);
+  step(`«Aceptar el rally» with names: ${dacts.filter((o) => o.payload.playerId === idT.playerId).length} of ${dacts.length} actions written for ${label} (Borregos, side from the player; the others «sin identificar»)`);
   await shot('s08-accept-named');
   await side.getByTestId('view-todas').click();
   await side.getByTestId('action-player').getByText(label).first().waitFor();
