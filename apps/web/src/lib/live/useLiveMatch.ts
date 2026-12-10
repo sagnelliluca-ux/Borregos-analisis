@@ -49,7 +49,7 @@ export interface LiveMatch {
   rules: MatchRules | null;
 }
 
-const EMPTY: SyncSnapshot = { ops: [], status: 'connecting', pendingCount: 0, presence: [], lastError: null, loaded: false, stream: null };
+const EMPTY: SyncSnapshot = { ops: [], status: 'connecting', pendingCount: 0, presence: [], lastError: null, loaded: false, stream: null, vision: null };
 
 export function useLiveMatch(matchId: string, token: string | null, label?: string, role: DeviceRole = 'scout'): LiveMatch {
   const [boot, setBoot] = useState<Bootstrap | null>(null);

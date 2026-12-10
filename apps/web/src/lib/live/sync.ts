@@ -1,4 +1,4 @@
-import type { MatchOp, OpPayload } from '@volleyscope/domain';
+import { applyLiveEvents, liveGap, type LiveChain, type LiveEvent, type LiveStatus, type MatchOp, type OpPayload } from '@volleyscope/domain';
 import { deviceId as getDeviceId, deviceKind, defaultDeviceLabel, uuid } from './device';
 import { localStore, type StoredOp } from './store';
 import { serverNow, syncClock } from '../clock';
@@ -25,6 +25,10 @@ export interface StreamState {
 }
 export type SignalHandler = (from: string, data: any) => void;
 
+/** «Visión en vivo» as the server reports it (whether it is on for the match, and its session). */
+export interface VisionLiveState { armed: boolean; cameraProfileId: string | null; videoId: string | null; status: LiveStatus | null; error: string | null }
+export interface VisionLive { state: VisionLiveState; chain: LiveChain | null }
+
 export interface SyncSnapshot {
   ops: StoredOp[];
   status: SyncStatus;
@@ -33,6 +37,7 @@ export interface SyncSnapshot {
   lastError: string | null;
   loaded: boolean;
   stream: StreamState | null;
+  vision: VisionLive | null;
 }
 
 const BATCH = 100;
@@ -63,6 +68,8 @@ export class LiveSync {
   private lastPostFailed = false;
   private presence: PresenceDevice[] = [];
   private stream: StreamState | null = null;
+  private vision: VisionLive | null = null;
+  private visionFetching = false;
   private signalHandlers = new Set<SignalHandler>();
   private lastError: string | null = null;
   private loaded = false;
@@ -198,6 +205,7 @@ export class LiveSync {
       if (msg.type === 'ops') void this.merge(msg.ops as MatchOp[]);
       else if (msg.type === 'presence') { this.presence = msg.devices; this.emit(); }
       else if (msg.type === 'stream') { this.stream = msg.stream; this.emit(); }
+      else if (msg.type === 'vision') this.onVision(msg.state as VisionLiveState, msg.videoId ?? null, (msg.events ?? []) as LiveEvent[]);
       else if (msg.type === 'signal') { for (const h of this.signalHandlers) h(msg.from, msg.data); }
       else if (msg.type === 'resync') ws.send(JSON.stringify({ type: 'hello', since: this.maxServerSeq() }));
       else if (msg.type === 'revoked' || (msg.type === 'error' && msg.status === 401)) {
@@ -218,6 +226,29 @@ export class LiveSync {
       this.wsTimer = window.setTimeout(() => this.connect(), this.wsBackoff);
       this.wsBackoff = Math.min(this.wsBackoff * 2, 10000);
     };
+  }
+
+  /** Live vision: new events go onto the chain; a new recording or missed events → the whole chain again. */
+  private onVision(state: VisionLiveState, videoId: string | null, events: LiveEvent[]) {
+    const chain = this.vision?.chain ?? null;
+    this.vision = { state, chain };
+    const vid = videoId ?? state.videoId;
+    if (vid && (!chain || chain.videoId !== vid || liveGap(chain, events))) void this.fetchVision();
+    else if (chain && events.length) this.vision = { state, chain: applyLiveEvents(chain, events) };
+    this.emit();
+  }
+
+  /** Everything live vision found so far (joining late, after missing events, or a new recording). */
+  async fetchVision() {
+    if (this.visionFetching) return;
+    this.visionFetching = true;
+    try {
+      const res = await fetch(`/api/live/${this.matchId}/vision`, { credentials: 'same-origin', headers: this.token ? { authorization: `Bearer ${this.token}` } : undefined });
+      if (!res.ok) return;
+      const body = await res.json() as { state: VisionLiveState | null; chain: LiveChain | null };
+      if (body.state) this.vision = { state: body.state, chain: body.chain };
+      this.emit();
+    } catch { /* offline: the next event tries again */ } finally { this.visionFetching = false; }
   }
 
   /** Merge ops pushed by the server (own echoes are deduplicated by id). */
@@ -259,7 +290,7 @@ export class LiveSync {
     else if (pendingCount > 0) status = 'pending';
     else if (!this.wsOpen) status = this.wsFailures > 0 ? 'offline' : 'connecting';
     else status = 'connected';
-    return { ops, status, pendingCount, presence: this.presence, lastError: this.lastError, loaded: this.loaded, stream: this.stream };
+    return { ops, status, pendingCount, presence: this.presence, lastError: this.lastError, loaded: this.loaded, stream: this.stream, vision: this.vision };
   }
 
   private emit() {

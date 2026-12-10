@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  DEFAULT_TRACKING, SLOTS, courtOf, currentServer, expectedNext, findEvaluation, findSkill, other, rotationOf, serveLanding,
-  type ActionExtras, type DirectionTracking, type EvaluationDef, type ExtraKey, type OpPayload, type ServePath, type Side, type SkillDef,
+  DEFAULT_TRACKING, SLOTS, courtOf, currentServer, expectedNext, findEvaluation, findSkill, other, rotationOf, serveLanding, suggestionAuto,
+  type ActionExtras, type LiveSuggestion, type DirectionTracking, type EvaluationDef, type ExtraKey, type OpPayload, type ServePath, type Side, type SkillDef,
 } from '@volleyscope/domain';
 import { CurrentServerCard, RotationPanel } from '../components/RotationPanel';
 import { ServeDraw } from '../components/ServeCourt';
@@ -12,6 +12,7 @@ import { SetStartPanel, SyncBadge, describeAction, playerIndex, teamColor, teamO
 import type { RosterPlayer } from '../lib/live/useLiveMatch';
 import { POSITION_ABBR_ES } from '../lib/i18n';
 import { BrandLogo, Icon, Splash, Switch } from '../components/ui';
+import { VisionSuggestions } from '../components/VisionSuggestions';
 
 /** player → skill → evaluation (saves). Serve/attack with direction on: evaluation → arrow, saved when the finger lifts. */
 type Step = 'player' | 'skill' | 'result' | 'arrow';
@@ -56,10 +57,10 @@ export function ScoutController() {
       </div></div>
     );
   }
-  return <Controller boot={boot} live={live} />;
+  return <Controller boot={boot} live={live} token={token} />;
 }
 
-function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof useLiveMatch> }) {
+function Controller({ boot, live, token }: { boot: Bootstrap; live: ReturnType<typeof useLiveMatch>; token: string | null }) {
   const state = live.state!;
   const snap = live.snap!;
   const sync = live.sync!;
@@ -171,7 +172,17 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
     }
     void register({ ...base, extras, evaluation: e.code });
   }
-  function pickSkill(s: SkillDef) { setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: {} })); setStep('result'); }
+  /** A suggestion from the camera: team, player and action filled in; the scouter chooses the result (that saves it). */
+  function applySuggestion(s: LiveSuggestion, videoId: string) {
+    if (s.team && s.team !== side) { setSideRaw(s.team); save(`vs.side.${matchId}`, { v: s.team }); setOverride(expKey); }
+    setDraft({ playerId: s.playerId ?? null, skill: s.skill, extras: { auto: suggestionAuto(s, videoId) } });
+    setStep('result');
+  }
+  function pickSkill(s: SkillDef) {
+    // Changing the action of a camera suggestion keeps where it came from, as corrected by the scouter.
+    setDraft((d) => ({ ...d, skill: s.key, evaluation: undefined, extras: d.extras.auto ? { auto: { ...d.extras.auto, review: d.extras.auto.review === 'confirmada' && s.key !== d.skill ? 'corregida' : d.extras.auto.review } } : {} }));
+    setStep('result');
+  }
   function pickResult(e: EvaluationDef) { choose(draft, skill, e); }
   function savePath(path: ServePath | null) {
     const e = skill?.evaluations.find((x) => x.code === draft.evaluation);
@@ -262,6 +273,7 @@ function Controller({ boot, live }: { boot: Bootstrap; live: ReturnType<typeof u
             {!restricted && <button className="chip" onClick={() => { setOverride(null); setSide(exp.side); }}>Volver a {teamShort(boot, exp.side)}</button>}
           </div>
         )}
+        <VisionSuggestions boot={boot} state={state} vision={snap.vision} token={token} onUse={applySuggestion} />
         <div className="scout-status">
           <CurrentServerCard boot={boot} state={state} compact={!wide} />
           <RotationPanel boot={boot} state={state} side={side} canWrite={canWrite} compact={!wide} onRecord={(p, t) => void record(p, t)} />

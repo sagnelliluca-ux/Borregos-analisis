@@ -15,6 +15,7 @@ import {
 import { ComparisonMeters, LeadChart, type MeterMetric } from '../components/charts';
 import { ErrorAlert, Icon, Segmented } from '../components/ui';
 import { CameraQr, StudioPanel, useStudioMedia } from '../components/video/StudioPanel';
+import { VisionLiveCard } from '../components/VisionLiveCard';
 
 /**
  * Match centre (approved layout «Opción C», design-previews P03–P07):
@@ -141,7 +142,8 @@ function Live({ boot, state, snap, sync }: { boot: Bootstrap; state: MatchState;
             </section>
           )}
           {canWrite && (!preparing || camera) && (
-            <div className="mc-camera"><StudioPanel boot={boot} state={state} snap={snap} sync={sync} studio={studio} onConnectCamera={connectCamera} /></div>
+            <div className="mc-camera"><StudioPanel boot={boot} state={state} snap={snap} sync={sync} studio={studio} onConnectCamera={connectCamera} />
+              <VisionLiveCard matchId={boot.match.id} vision={snap.vision} hasCamera={!!camera} /></div>
           )}
           {!camera && !preparing && <div className="mc-summary">{summary}</div>}
         </div>

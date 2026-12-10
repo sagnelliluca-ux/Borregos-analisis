@@ -1393,6 +1393,24 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .accept-lot summary { cursor: pointer; font-weight: 600; }
 .rp-note { font-size: 12px; margin: 6px 0 0; }
 .mc-unrated { font-size: 13px; margin: 8px 16px 0; }
+/* Phase E: live vision (suggestions in the controller, card in the match centre). */
+.vision-live { margin: 6px 12px 0; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-elev); display: grid; gap: 6px; }
+.vision-live-status { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; }
+.vision-live-status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.vision-live-status .dot.on { background: var(--success); }
+.vision-live-status .dim { color: var(--text-dim); }
+.vision-live-error { font-size: 13px; color: var(--danger); }
+.vision-live-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.vision-sug { display: inline-flex; align-items: stretch; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent-tint); overflow: hidden; max-width: 100%; }
+.vision-sug.doubt { border-style: dashed; border-color: var(--warning); background: transparent; }
+.vision-sug-use { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; padding: 8px 10px; font-size: 15px; background: none; border: 0; color: var(--text); cursor: pointer; min-height: 44px; text-align: left; }
+.vision-sug-use .dim { color: var(--text-dim); font-size: 13px; }
+.vision-sug-x { border: 0; border-left: 1px solid var(--border); background: none; padding: 0 12px; font-size: 18px; color: var(--text-dim); cursor: pointer; }
+.vision-live-card { margin-top: 12px; }
+.vision-live-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 0; }
+.vision-live-facts dt { font-size: 12px; color: var(--text-dim); }
+.vision-live-facts dd { margin: 0; font-weight: 600; }
+.vision-live-notes { margin: 0; padding-left: 18px; font-size: 13px; }
 /* Phase D: who each tracked player is. */
 .shirt { display: inline-block; width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--border-strong); vertical-align: middle; flex: none; }
 .players-colors { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
