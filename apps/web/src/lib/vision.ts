@@ -149,7 +149,7 @@ export type AnalysisState = 'none' | 'queued' | 'running' | 'done' | 'stale' | '
 export interface AnalysisStatus {
   videoId: string; state: AnalysisState; version: string | null; analyzedAt: string | null;
   ballDetectedPct: number | null; fps: number | null; calibrated: boolean; gameState: boolean; jobId?: string;
-  progress?: { pct?: number; message?: string; fps?: number } | null; error?: { message: string; hint: string | null } | null;
+  progress?: { pct?: number; message?: string; fps?: number } | null; error?: { code?: string; message: string; hint: string | null } | null;
   lastError?: { message: string; hint: string | null } | null;
 }
 export interface Calibration { corners: [number, number][]; net: [number, number][]; source?: string; profileId?: string | null; profileName?: string | null; updatedAt?: string }

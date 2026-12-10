@@ -10,6 +10,7 @@ import { GameStateBar } from '../../components/vision/GameStateBar';
 import { ProvisionalStatsPanel, type SeqClip } from '../../components/vision/ProvisionalStatsPanel';
 import { AcceptPanel } from '../../components/vision/AcceptPanel';
 import { PlayersPanel } from '../../components/vision/PlayersPanel';
+import { AnalysisError } from '../../components/vision/LibraryVision';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
 import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, loadMatchBoot, playersApi, trackWho, type AnalysisOptions, type Calibration, type DetFrame, type GameState, type TrackWho } from '../../lib/vision';
@@ -143,7 +144,7 @@ export function VisionPlayerPage() {
             <div className="panel-body vp-facts">
               {canEdit && st && <AnalysisOptionsForm used={a?.params} busy={busy || st.state === 'queued' || st.state === 'running'}
                 onRun={(o) => act(() => libraryApi.analyze(id, video?.label ?? 'video', o))} />}
-              {!a ? <div className="faint">{st?.state === 'error' ? st.error?.message : 'Este video todavía no tiene detecciones.'}</div> : (
+              {!a ? (st?.state === 'error' && st.error ? <AnalysisError error={st.error} jobId={st.jobId ?? null} /> : <div className="faint">Este video todavía no tiene detecciones.</div>) : (
                 <dl>
                   <div><dt>Modelos</dt><dd data-testid="vp-version">{a.stack ? 'volleyball_analytics' : `${a.model.version} (anterior al cambio)`}{st?.state === 'stale' && <span className="faint"> (los modelos cambiaron: reanaliza)</span>} · balón {a.model.imgsz} px · {a.model.half ? 'FP16' : 'FP32'} · {a.model.device === 'cpu' ? 'CPU' : 'GPU'}</dd></div>
                   <div><dt>Analizado</dt><dd>{new Date(a.finishedAt).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} · {a.video.frames} fotogramas · {a.timing.fps} fps</dd></div>

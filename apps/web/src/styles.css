@@ -1393,6 +1393,14 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 .accept-lot summary { cursor: pointer; font-weight: 600; }
 .rp-note { font-size: 12px; margin: 6px 0 0; }
 .mc-unrated { font-size: 13px; margin: 8px 16px 0; }
+/* Why an analysis failed, in the Videoteca. */
+.analysis-error { display: grid; gap: 2px; flex-basis: 100%; max-width: 340px; font-size: 13px; }
+.analysis-error-msg { color: var(--danger); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.analysis-error .link { justify-self: start; font-size: 13px; }
+.analysis-error-detail { display: grid; gap: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev-2); }
+.analysis-error-hint { color: var(--text); }
+.analysis-error-log { margin: 0; max-height: 220px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+.analysis-error .btn { justify-self: start; }
 /* Phase E: live vision (suggestions in the controller, card in the match centre). */
 .vision-live { margin: 6px 12px 0; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-elev); display: grid; gap: 6px; }
 .vision-live-status { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; }
