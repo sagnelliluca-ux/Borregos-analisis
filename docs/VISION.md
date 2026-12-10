@@ -1,9 +1,11 @@
 # Visión por computadora — el stack de volleyball_analytics
 
-La app usa **solo** los modelos del proyecto [volleyball_analytics](https://github.com/masouduut94/volleyball_analytics)
-(Masoud Masoumi Moghadam, commit `05195cf`) y el modelo de personas de Ultralytics que ese proyecto usa. No hay
-modelos propios ni entrenamiento dentro de la app: lo de antes (Tobio, la familia «Detección» y sus versiones,
-VolleyVision, los prototipos de pose) se movió sin tocar a un respaldo la primera vez que arranca esta versión.
+La app analiza **solo** con los modelos del proyecto [volleyball_analytics](https://github.com/masouduut94/volleyball_analytics)
+(Masoud Masoumi Moghadam, commit `05195cf`) y el modelo de personas de Ultralytics que ese proyecto usa. Aparte, y
+opcional, **EasyOCR** lee el número de la camiseta para proponer quién es cada jugador (fase D): es el único modelo
+de fuera de volleyball_analytics y solo propone. No hay modelos propios ni entrenamiento dentro de la app: lo de antes
+(Tobio, la familia «Detección» y sus versiones, VolleyVision, los prototipos de pose) se movió sin tocar a un respaldo
+la primera vez que arranca esta versión.
 
 Todo se maneja desde la app (sin comandos ni cuadernos). Uso personal, no comercial: licencias y fuentes en
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
@@ -15,6 +17,7 @@ Todo se maneja desde la app (sin comandos ni cuadernos). Uso personal, no comerc
 | **Cancha** (YOLOv8m-seg) | Propone las 4 esquinas de la cancha (calibración automática que tú confirmas) | No |
 | **Estado de juego** (VideoMAE-base) | Cada segundo: saque / juego / sin juego → segmentos y rallies | No (sin él, los rallies salen de los contactos) |
 | **Acciones** (YOLOv8n, 6 clases) | Nombra la acción de cada toque: saque, recepción, colocación, ataque, bloqueo | Para «Acciones» |
+| **Números de camiseta** (EasyOCR 1.7.2: CRAFT + english_g2) — no es de volleyball_analytics | Lee el número en el torso de cada jugador seguido y propone quién es; tú confirmas | No (sin él, asignas desde la plantilla) |
 
 ## Dónde está cada cosa
 
@@ -28,7 +31,8 @@ Todo se maneja desde la app (sin comandos ni cuadernos). Uso personal, no comerc
 - **Videoteca**: columna «Detección» (Sin analizar / En cola / Analizando / Analizado / Desactualizado), análisis por
   lotes; si faltan Balón o Jugadores lo dice y no deja analizar.
 - **Reproductor con detecciones** (`/videos/:id/vision`): capas sobre el video, barra de estado de juego bajo el
-  video, Acciones (pendientes, fuera de juego, revisión), calibración, Balón / Jugadores / Dónde falla.
+  video, Acciones (pendientes, fuera de juego, revisión), calibración, Balón / Jugadores / Dónde falla; debajo,
+  estadística provisional, aceptar en el partido y «Jugadores» (quién es cada seguimiento).
 
 ## Los modelos: descarga, comprobaciones, respaldo
 
@@ -38,8 +42,8 @@ Todo se maneja desde la app (sin comandos ni cuadernos). Uso personal, no comerc
   Lo que no pasa se borra y no se usa.
 - Si Google Drive no entrega el archivo (aviso de virus, cuota), el error lo dice y la ficha ofrece «Importar ZIP
   descargado»: el ZIP bajado en el navegador pasa por las mismas comprobaciones.
-- **Componentes opcionales**: el estado de juego necesita `transformers` 5.27.0 y la cancha `dill` 0.4.1 (el modelo se
-  guardó con dill). Se instalan al descargar esos modelos: antes se guarda la lista de paquetes, uv simula la
+- **Componentes opcionales**: el estado de juego necesita `transformers` 5.27.0, la cancha `dill` 0.4.1 (el modelo se
+  guardó con dill) y los números de camiseta `easyocr` 1.7.2 (agrega 10 paquetes, ~172 MB; python-bidi es LGPL-3.0). Se instalan al descargar esos modelos: antes se guarda la lista de paquetes, uv simula la
   instalación y se rechaza si fuera a cambiar una sola versión tuya; después se compara otra vez y se guarda el
   comando para deshacerlo («Quitar» en Módulo).
 - **Migración** (esquema 3, `models/stack/registry.json`): al arrancar, `models/versiones`, `models/active.json`,
@@ -152,7 +156,9 @@ Bajo la estadística provisional, en el reproductor de la Videoteca (`packages/d
     sin lado se puede marcar indicando su lado;
   - el **equipo** sale del lado de la cámara: eliges qué equipo es el lado cercano en el set (al empezar el set
     siguiente, la app propone el cambio de lado);
-  - el **jugador** queda «sin identificar»;
+  - el **jugador** sale de «Jugadores» (fase D) si identificaste ese seguimiento y su equipo es el del lado de la
+    acción; si no, queda «sin identificar». Una acción sin lado toma el lado del equipo de su jugador (marcada solo
+    si confirmaste quién es; el color de la camiseta solo lo propone);
   - la **calificación** es «Sin calificar» salvo que elijas una del diccionario del partido. Solo la última acción del
     rally puede llevar una que lo termine (punto o error);
   - **quién ganó el punto** se deduce de la regla (quien gana el rally saca el siguiente) y lo confirmas; si no se
@@ -165,12 +171,45 @@ Bajo la estadística provisional, en el reproductor de la Videoteca (`packages/d
   centro del partido lo dicen). El marcador sí se mueve, con el punto que confirmaste.
 - **Lote**: apagado de inicio. Encendido, con un umbral de confianza (80 % por defecto), acepta de una vez rallies
   seguidos en los que todas las acciones cuentan, tienen lado y llegan al umbral, y se sabe quién ganó; para en el
-  primero que no (y dice por qué) y al terminar un set.
+  primero que no (y dice por qué) y al terminar un set. Los jugadores identificados también van en el lote.
 - **Respaldo y deshacer**: antes de cada aceptación (un rally o un lote) se guarda el registro completo del partido tal
   como estaba (`<video>.vision/respaldos-aceptacion/<lote>.json`, descargable desde el historial). «Deshacer» anula
   todas las operaciones de la última aceptación que sigue en el partido (operaciones `void`) y el partido vuelve a como
   estaba; los lotes se deshacen del último al primero. El historial queda en `<video>.vision/aceptacion.json`.
 - Si el partido ya tiene acciones registradas a mano, lo dice y pide confirmación: lo aceptado se añade después.
+
+## Jugadores: quién es cada seguimiento (fase D)
+
+Debajo de «Aceptar en el partido» (`vision/borregos_vision/players/`, `components/vision/PlayersPanel.tsx`).
+**Nadie queda identificado sin que lo confirmes**: el número leído y el color de la camiseta solo proponen.
+
+- **«Leer números y colores»** (necesita el modelo opcional «Números de camiseta»). Por cada seguimiento de 1 s o más,
+  hasta 10 fotogramas repartidos; de cada uno, el recorte del torso (10–90 % del ancho y 12–60 % del alto de la caja
+  del jugador) ampliado a 128 px, leído por EasyOCR solo con dígitos (1 o 2 cifras). Una lectura con confianza menor
+  a 0,3 no cuenta. Se propone un número solo si salió al menos 2 veces y es el 60 % o más de las lecturas; si no, no
+  se propone nada (y se ven las lecturas con sus recortes). Si el seguimiento saltó de un jugador a otro, gana la
+  mayoría y la ficha dice «también leyó …».
+- **Color de la camiseta**: el color mediano (Lab) del centro del torso. Los seguimientos se reparten en dos colores
+  (k-medias con más peso al tono que a la luz) solo si los dos colores están bastante separados; uno lejos de ambos
+  (líbero, árbitro) queda como «color distinto». Tú dices qué equipo es cada color: eso da el equipo a los seguimientos
+  sin identificar (y propone el lado de sus acciones en la aceptación).
+- **Confirmar o corregir**: «Es 16 Rossi» (la lectura más la plantilla del equipo de ese color), «No es el 16» (se
+  descarta ese número para ese seguimiento) o «Es…» eligiendo de la plantilla de cualquiera de los dos equipos.
+  «Elegir tocando en el video»: tocas al jugador en el video pausado y su seguimiento sube al principio de la lista.
+- **Se propaga dentro del seguimiento**: la identidad es del seguimiento entero (todas sus acciones). Cuando el
+  seguimiento se corta, el mismo jugador vuelve con otro número de seguimiento: la app sugiere unirlos («¿Es el mismo
+  jugador?») si el nuevo empieza hasta 3 s después y cerca (12 % de la imagen) de donde se perdió el identificado, o si
+  lee el mismo número con el mismo color. «Sí, es él» / «No».
+- **Reglas**: el mismo jugador no puede estar en dos seguimientos al mismo tiempo (se rechaza). Al reanalizar el video,
+  cada identidad pasa al seguimiento nuevo que empieza en el mismo lugar (caja con IoU ≥ 0,5) y la app dice cuántas no
+  encontró; los números leídos quedan desactualizados hasta volver a leerlos.
+- **Dónde se ve**: etiqueta verde sobre el jugador en el video, su nombre en la lista de acciones, en el detalle de la
+  estadística provisional y en la columna «Jugador» de la aceptación. Si el jugador identificado es del equipo
+  contrario al del lado de la acción, la aceptación lo avisa y la acción queda sin jugador (nada se adivina).
+- **Archivos** en `<video>.vision/`: `numeros.json` (lecturas, votos, colores), `numeros/` (recortes), `jugadores.json`
+  (seguimiento → jugador, número, equipo, cómo y cuándo; colores → equipo; números descartados) y `seguimientos.json`
+  (tramo de cada seguimiento). Borrar el análisis los borra.
+- La lectura va en la cola de GPU (con `gpu.ensure_free`) y en CPU si no hay GPU.
 
 ## Validación en tus videos
 
@@ -207,6 +246,17 @@ Clip de transmisión de 25 s (1280×720, 29 fps), calibración automática revis
 | Acciones (combinado) | 22 candidatos, 21 contactos, **8 fuera de juego** (10,6–17,9 s, entre rallies). 6 acciones: 2 automáticas (saque 20,27 s ✓, colocación 22,55 s ✓) y 4 pendientes (saque 5,17 s ✓, recepción 21,17 s ✓, bloqueo 8,65 s sin verificar, «saque» 22,96 s ✗ era un ataque) — 33 % automáticas, 67 % pendientes; 7 descartadas como «probablemente no es un toque» |
 | Tiempos en CPU | balón 65 ms/fotograma, jugadores 162 ms/fotograma, VideoMAE 946 ms/ventana; análisis completo 3,8 fps. Acciones: 25 s para el clip |
 
+**Jugadores (fase D), mismo clip** (Italia de azul, Japón de rojo), «Leer números y colores» en CPU:
+
+| Medida | Resultado |
+|---|---|
+| Lectura | 36 seguimientos de 1 s o más, 360 recortes del torso, 77 lecturas; 17 s en total (33–35 ms por recorte, sin otra carga en la CPU) |
+| Propuestas | **15 de 36** seguimientos con número propuesto (16, 8, 5, 31 de Italia; 21, 2 de Japón). Revisadas a ojo con sus recortes: las 15 coinciden con el número que se ve en la mayoría de los recortes |
+| Seguimientos que cambian de jugador | 2 de las 15 (#29: empieza en el 14 y sigue en el 21; #69: empieza en el 16 y sigue en el 8). Gana la mayoría y la ficha dice «también leyó …»: confírmalo viendo los recortes |
+| Sin propuesta | 21 seguimientos: espalda no visible, lejos o desenfocados; uno con lecturas 12 / 72 empatadas (no se propone nada) |
+| Colores | 2 grupos de 18; el árbitro (gris) y dos más quedan como «color distinto»; **1 jugador rojo (#21) cayó en el grupo azul** (recorte con mucho fondo gris): el color solo propone el equipo |
+| Dobles | Dos veces el mismo número en dos seguimientos que se solapan 1–1,5 s (16: #54 y #94; 21: #60 y #71). Como el mismo jugador no puede estar en dos seguimientos a la vez, el segundo se rechaza con un mensaje: revisa cuál es |
+
 Esto **no** es la precisión por acción ni la del estado de juego: falta tu conjunto de validación etiquetado a mano.
 Faltan también las cifras de tu GPU («Medir rendimiento»), el porcentaje de balón en tus videos y «Dónde falla».
 
@@ -233,5 +283,5 @@ cd vision && uv venv && uv pip install -r requirements.txt   # más torch de ins
 ```
 
 La API de Node arranca el servicio con `VISION_PYTHON=<python de ese entorno>`. La e2e del navegador es
-`node e2e/vision-stack.mjs <url>` con los modelos del stack (menos «Cancha») ya puestos en
-`<DATA_DIR>/vision/models/stack/` (la prueba nunca descarga ~460 MB).
+`node e2e/vision-stack.mjs <url>` con los modelos del stack (menos «Cancha», más «Números de camiseta» con `easyocr`
+1.7.2 instalado en ese entorno) ya puestos en `<DATA_DIR>/vision/models/stack/` (la prueba nunca descarga ~550 MB).

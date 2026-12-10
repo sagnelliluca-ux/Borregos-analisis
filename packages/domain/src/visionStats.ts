@@ -82,7 +82,7 @@ export function provisionalStats(chain: VisionChain, decoded: DecodedChain = dec
   const noSide = decoded.actions.filter((x) => x.side == null).length;
   if (noSide) caveats.push(`${noSide} de ${decoded.actions.length} acciones sin lado: el lado sale de dónde pisa el jugador, así que hace falta calibrar la cancha${chain.calibrated ? ' (si calibraste después de analizar, reanaliza el video)' : ''}.`);
   if (chain.view === 'lateral') caveats.push('Cámara lateral: confianzas más bajas.');
-  caveats.push('Los lados son los de la cámara; qué equipo está en cada lado se decide al aceptar en el partido. Los jugadores aún no se identifican.');
+  caveats.push('Los lados son los de la cámara; qué equipo está en cada lado se decide al aceptar en el partido. Los jugadores salen de «Jugadores» cuando confirmas quién es cada uno.');
 
   return {
     cells, bySkill, bySide, levels,

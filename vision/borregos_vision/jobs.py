@@ -18,7 +18,7 @@ from typing import Callable
 from .errors import VisionError, friendly
 from .store import LOCK, Paths, new_id, now_iso, read_json, write_json
 
-LANES = {"analyze": "gpu", "bench": "gpu", "actions": "gpu", "actions-eval": "gpu",
+LANES = {"analyze": "gpu", "bench": "gpu", "actions": "gpu", "actions-eval": "gpu", "numbers": "gpu",
          "stack-download": "io", "component": "io"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FINISHED = ("done", "error", "canceled", "interrupted")

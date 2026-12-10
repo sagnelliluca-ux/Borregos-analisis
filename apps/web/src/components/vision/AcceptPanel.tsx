@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  decodeChain, deduceWinner, findSkill, firstServeOf, foreignActions, lotPlan, nextRallyIndex, other, planRally, rallyOps, replay,
+  courtOfTeam, decodeChain, deduceWinner, findSkill, firstServeOf, foreignActions, lotPlan, nextRallyIndex, other, planRally, playersFor, rallyOps, replay,
   setStartOp, simulate, teamOf, UNRATED, UNRATED_DEF, VISION_SKILL_LABEL,
-  type AcceptContext, type AcceptSetup, type CourtSide, type MatchOp, type MatchRules, type MatchState, type PlannedOp, type RallyChoice, type Side, type VisionChain,
+  type AcceptContext, type AcceptSetup, type CourtSide, type MatchOp, type MatchRules, type MatchState, type PlannedOp, type RallyChoice, type Side,
+  type TrackIdentity, type VisionChain,
 } from '@volleyscope/domain';
 import type { Bootstrap } from '../../lib/live/useLiveMatch';
 import { fmtMs } from '../../lib/video/api';
-import { acceptanceApi, type AcceptBatch, type AcceptanceRecord } from '../../lib/vision';
+import { acceptanceApi, type AcceptBatch, type AcceptanceRecord, type TrackWho } from '../../lib/vision';
 
 const ENGINE = 'volleyball_analytics';
 const STATUS: Record<string, [string, string]> = {
@@ -46,8 +47,10 @@ const summaryOf = (st: MatchState) => {
  * video, only when you accept them. Batches («lote») are off until you turn them on, use your confidence threshold,
  * and can be undone (the latest first). Before every batch the whole match log is backed up.
  */
-export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }: {
+export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError, who = {} }: {
   chain: VisionChain; videoId: string; matchId: string; originMs: number | null; seek: (ms: number) => void; onError: (e: unknown) => void;
+  /** Who each track is («Jugadores»): confirmed identities give the action its player; a team (also from the shirt colour) proposes the side. */
+  who?: Record<number, TrackWho>;
 }) {
   const qc = useQueryClient();
   const boot = useQuery({ queryKey: ['live-boot', matchId], queryFn: () => getJson<Bootstrap>(`/api/live/${matchId}/bootstrap`), staleTime: 60_000 });
@@ -78,13 +81,31 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
   const foreign = state ? foreignActions(state) : 0;
   const needsSet = !!state && (state.phase === 'not_started' || state.phase === 'between_sets');
   const deduced = cursor >= 0 ? deduceWinner(decoded, cursor) : null;
+  // Only identities you confirmed name a player; a team alone (from the shirt colour) never does.
+  const ids = useMemo(() => {
+    const out: Record<number, TrackIdentity> = {};
+    for (const [k, w] of Object.entries(who)) if (w.confirmed && w.team) out[Number(k)] = { playerId: w.playerId, team: w.team };
+    return out;
+  }, [who]);
+  const whoSig = Object.entries(who).map(([k, w]) => `${k}:${w.playerId ?? ''}:${w.team ?? ''}:${w.confirmed ? 1 : 0}`).join(',');
 
-  // A fresh choice for every new rally: what counts is in, pending / sideless out; the winner as deduced.
+  // A fresh choice for every new rally: what counts is in, pending out; the winner as deduced. An action without a side
+  // takes it from its track's team when known — included only when you confirmed who it is (a shirt colour just proposes it).
   useEffect(() => {
     if (!rally) { setChoice(null); return; }
-    setChoice({ include: planRally(rally).filter((p) => p.writable).map((p) => p.action.id), winner: deduceWinner(decoded, cursor).court, evaluations: {}, sides: {} });
+    const sides: Record<string, CourtSide> = {};
+    const include = planRally(rally).filter((p) => p.writable).map((p) => p.action.id);
+    for (const a of rally.actions) {
+      const w = a.track != null ? who[a.track] : undefined;
+      if (a.side || a.status === 'pendiente' || !w?.team || !setup) continue;
+      sides[a.id] = courtOfTeam(w.team, setup);
+      if (w.confirmed) include.push(a.id);
+    }
+    setChoice({ include, winner: deduceWinner(decoded, cursor).court, evaluations: {}, sides });
     setFirstServe(firstServeOf(rally));
-  }, [cursor, chain]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cursor, chain, whoSig, setup?.nearTeam]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The choice as written: the players come from the identities and the sides as they are now. */
+  const full = (c: RallyChoice, r: NonNullable<typeof rally>, s: AcceptSetup): RallyChoice => ({ ...c, players: playersFor(r, c.sides, s, ids) });
 
   const refresh = async () => {
     await Promise.all([opsQ.refetch(), recQ.refetch()]);
@@ -124,7 +145,7 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
     if (foreign && !confirmForeign) throw new Error('Confirma primero que quieres añadir acciones a un partido que ya tiene acciones registradas.');
     const batchId = crypto.randomUUID();
     const ctx = ctxOf(batchId);
-    const planned = rallyOps(rally, choice, setup, b.dictionary, ctx);
+    const planned = rallyOps(rally, full(choice, rally, setup), setup, b.dictionary, ctx);
     if (planned.problems.length) throw new Error(planned.problems.join(' · '));
     const prefix = prefixFor(rally, ctx);
     if (needsSet && !prefix.length) throw new Error('Indica qué equipo saca primero en el set.');
@@ -135,14 +156,14 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
   function lotPreview() {
     if (!lotCfg.enabled || !rally || !setup || state!.phase === 'finished') return null;
     const ctx = ctxOf('preview');
-    return lotPlan(decoded, cursor, lotCfg.threshold, setup, b!.dictionary, rules!, ops, ctx, prefixFor(rally, ctx));
+    return lotPlan(decoded, cursor, lotCfg.threshold, setup, b!.dictionary, rules!, ops, ctx, prefixFor(rally, ctx), ids);
   }
   const acceptLot = () => run(async () => {
     if (!rally || !setup || !lotCfg.enabled) return;
     if (foreign && !confirmForeign) throw new Error('Confirma primero que quieres añadir acciones a un partido que ya tiene acciones registradas.');
     const batchId = crypto.randomUUID();
     const ctx = ctxOf(batchId);
-    const plan = lotPlan(decoded, cursor, lotCfg.threshold, setup, b.dictionary, rules, ops, ctx, prefixFor(rally, ctx));
+    const plan = lotPlan(decoded, cursor, lotCfg.threshold, setup, b.dictionary, rules, ops, ctx, prefixFor(rally, ctx), ids);
     if (!plan.rallies.length) throw new Error(plan.stop ?? 'Nada que aceptar');
     const rs = plan.rallies.map((x) => decoded.rallies[x.index]!).map((r) => ({ startMs: r.startMs, endMs: r.endMs }));
     await commit('lote', plan.ops, rs, lotCfg.threshold, batchId, `Lote de ${plan.rallies.length} rallies (${cursor + 1}–${cursor + plan.rallies.length})`);
@@ -175,13 +196,13 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
   const set = state.sets.at(-1);
   const lastLive = [...(rec?.batches ?? [])].reverse().find((x) => x.state !== 'deshecho');
   const accepted = live.flatMap((x) => x.rallies).length;
-  const ids = choice?.include ?? [];
-  const chosenActs = rally ? rally.actions.filter((a) => ids.includes(a.id)).sort((x, y) => x.ms - y.ms) : [];
+  const inc = choice?.include ?? [];
+  const chosenActs = rally ? rally.actions.filter((a) => inc.includes(a.id)).sort((x, y) => x.ms - y.ms) : [];
   const lastId = chosenActs.at(-1)?.id;
   const lastEval = lastId ? choice?.evaluations?.[lastId] : undefined;
   const lastSkill = chosenActs.at(-1)?.skill;
   const terminal = lastId && lastEval && lastSkill ? findSkill(b.dictionary, lastSkill)?.evaluations.find((e) => e.code === lastEval)?.outcome !== 'continue' : false;
-  const preview = rally && choice && setup ? rallyOps(rally, choice, setup, b.dictionary, ctxOf('preview')) : null;
+  const preview = rally && choice && setup ? rallyOps(rally, full(choice, rally, setup), setup, b.dictionary, ctxOf('preview')) : null;
   const patch = (p: Partial<RallyChoice>) => setChoice((c) => (c ? { ...c, ...p } : c));
 
   return (
@@ -190,8 +211,8 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
         <span className="badge" data-testid="accept-score">{set ? `Set ${set.number} · ${b.match.homeShort} ${set.score.H} – ${set.score.A} ${b.match.awayShort}` : 'Sin sets'}{state.phase === 'finished' ? ' · terminado' : ''}</span>
       </div>
       <div className="panel-body stack">
-        <div className="faint">Nada entra al partido sin que lo aceptes. Va rally por rally, en el orden del video: el equipo sale del lado de la cancha, el jugador queda
-          «sin identificar» y la calificación «sin calificar» salvo que la elijas (las acciones sin calificar cuentan aparte, fuera de intentos y porcentajes).</div>
+        <div className="faint">Nada entra al partido sin que lo aceptes. Va rally por rally, en el orden del video: el equipo sale del lado de la cancha, el jugador sale de los
+          seguimientos que identificaste en «Jugadores» (si no, queda «sin identificar») y la calificación «sin calificar» salvo que la elijas (las acciones sin calificar cuentan aparte, fuera de intentos y porcentajes).</div>
         {msg && <div className="text-success" data-testid="accept-msg">{msg}</div>}
         {foreign > 0 && <label className="alert alert-warning check" data-testid="accept-foreign">
           <input type="checkbox" checked={confirmForeign} onChange={(e) => setConfirmForeign(e.target.checked)} />
@@ -223,22 +244,27 @@ export function AcceptPanel({ chain, videoId, matchId, originMs, seek, onError }
               {firstServeOf(rally) && <span className="faint">(deducido del saque del rally)</span>}</div>}
             <div className="table-wrap">
               <table className="table table-compact accept-table">
-                <thead><tr><th aria-label="Aceptar" /><th>Momento</th><th>Acción</th><th>Equipo</th><th className="num">Conf.</th><th>Estado</th><th>Calificación</th></tr></thead>
+                <thead><tr><th aria-label="Aceptar" /><th>Momento</th><th>Acción</th><th>Equipo</th><th>Jugador</th><th className="num">Conf.</th><th>Estado</th><th>Calificación</th></tr></thead>
                 <tbody>{planRally(rally).map(({ action: a, writable, why }) => {
-                  const on = ids.includes(a.id);
+                  const on = inc.includes(a.id);
                   const court = a.side ?? choice.sides?.[a.id] ?? null;
+                  const w = a.track != null ? who[a.track] : undefined;
+                  const clash = !!w?.team && !!court && teamOf(court, setup) !== w.team;
                   const evals = findSkill(b.dictionary, a.skill)?.evaluations ?? [];
                   const isLast = a.id === lastId;
                   return (
-                    <tr key={a.id} className={on ? '' : 'faint'} data-testid="accept-action">
+                    <tr key={a.id} className={on ? '' : 'faint'} data-testid="accept-action" data-track={a.track ?? ''} data-ms={a.ms}>
                       <td><input type="checkbox" checked={on} disabled={a.status === 'pendiente'} title={why ?? undefined} aria-label={`Aceptar ${VISION_SKILL_LABEL[a.skill]} en ${fmtMs(a.ms)}`}
-                        onChange={(e) => patch({ include: e.target.checked ? [...ids, a.id] : ids.filter((x) => x !== a.id) })} /></td>
+                        onChange={(e) => patch({ include: e.target.checked ? [...inc, a.id] : inc.filter((x) => x !== a.id) })} /></td>
                       <td><button className="link" onClick={() => seek(Math.max(0, a.ms - 1500))}>{fmtMs(a.ms)}</button></td>
                       <td><b>{VISION_SKILL_LABEL[a.skill]}</b>{!writable && <div className="faint">{why}</div>}</td>
                       <td>{a.side ? team(teamOf(a.side, setup)) : (
                         <select className="input input-sm" value={court ?? ''} aria-label="Lado de la acción" onChange={(e) => patch({ sides: { ...choice.sides, [a.id]: e.target.value as CourtSide } })}>
                           <option value="">¿Lado?</option><option value="near">{team(teamOf('near', setup))} (cerca)</option><option value="far">{team(teamOf('far', setup))} (lejos)</option>
-                        </select>)}</td>
+                        </select>)}{!a.side && court && w?.team && !clash && <div className="faint">{w.confirmed ? 'por el jugador' : 'por el color, revísalo'}</div>}</td>
+                      <td data-testid="accept-player">{!w ? <span className="faint">sin identificar</span> : clash
+                        ? <span className="text-warning" title="El seguimiento está identificado en el otro equipo: la acción queda sin jugador">{w.confirmed ? w.label : 'color'} es de {team(w.team!)} ≠ lado</span>
+                        : w.confirmed && w.playerId ? <b>{w.label}</b> : <span className="faint">{w.confirmed ? w.label : 'sin identificar'}</span>}</td>
                       <td className="num">{Math.round(a.conf * 100)} %</td>
                       <td><span className={`badge ${STATUS[a.status]![1]}`}>{STATUS[a.status]![0]}</span></td>
                       <td><select className="input input-sm" value={choice.evaluations?.[a.id] ?? UNRATED} disabled={!on} aria-label="Calificación"

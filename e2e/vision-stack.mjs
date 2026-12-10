@@ -63,16 +63,19 @@ try {
   await page.goto(BASE + '/vision/training');  // the old address still lands here
   await page.waitForURL(/\/vision\/models/);
   await page.getByTestId('stack-panel').waitFor({ timeout: 60_000 });
-  for (const k of ['balon', 'jugadores', 'cancha', 'estado', 'acciones']) await page.getByTestId(`stack-${k}`).waitFor();
+  for (const k of ['balon', 'jugadores', 'cancha', 'estado', 'acciones', 'numeros']) await page.getByTestId(`stack-${k}`).waitFor();
   await page.getByTestId('stack-ready').getByText('Listo para analizar').waitFor();
   await page.getByTestId('stack-balon').getByText('Descargado').waitFor();
   await page.getByTestId('stack-balon').getByText(/GPL-2.0/).first().waitFor();
   await page.getByTestId('stack-estado').getByText(/CC BY-NC 4.0/).first().waitFor();
   await page.getByTestId('stack-acciones').getByText(/no cuenta/).waitFor();
   await page.getByTestId('stack-cancha').getByText('Sin descargar').waitFor();
+  await page.getByTestId('stack-numeros').getByText(/Apache-2.0 \(EasyOCR\)/).first().waitFor();
+  await page.getByTestId('stack-numeros').getByText(/No es de volleyball_analytics/).waitFor();
+  await page.getByTestId('stack-numeros').getByText('instalado').waitFor();
   if (await page.getByRole('link', { name: 'Entrenamiento' }).count()) fail('the old «Entrenamiento» entry is still in the navigation');
   await page.getByRole('link', { name: 'Modelos' }).first().waitFor();
-  step('Visión → Modelos: 5 cards with source, licence (GPL-2.0, CC BY-NC 4.0) and author numbers marked «no cuenta»; «Cancha» missing');
+  step('Visión → Modelos: 5 stack cards with source, licence (GPL-2.0, CC BY-NC 4.0) and author numbers marked «no cuenta»; «Cancha» missing; «Números de camiseta» (EasyOCR, Apache-2.0, «No es de volleyball_analytics», component installed)');
   await shot('s01-models');
   // A file that is not the court ZIP is refused, clearly, and nothing is installed.
   await page.getByTestId('stack-cancha').locator('input[type=file]').setInputFiles(notZip);
@@ -260,6 +263,135 @@ try {
   await acc.getByTestId('accept-unskip').click();
   await acc.getByTestId('accept-rally').waitFor();
   step('«Saltar este rally» and «Recuperar el rally saltado»');
+
+  // ── Phase D: who each player is — the number read on the shirt and its colour propose, you confirm ──
+  const pl = page.getByTestId('vp-players');
+  await pl.getByTestId('read-numbers').click();
+  await pl.getByTestId('players-summary').getByText(/\d+ con número leído/).waitFor({ timeout: 900_000 });
+  let ps = await api('GET', `/api/vision/library/${vid}/players`);
+  const ntracks = ps.numbers.tracks;
+  const props = Object.entries(ntracks).filter(([, t]) => t.proposal).map(([tid, t]) => [Number(tid), t]);
+  if (ps.numbers.groups.length !== 2) fail(`shirt colours: ${JSON.stringify(ps.numbers.groups)}`);
+  if (!props.length) fail('no number read on any track');
+  if (Object.keys(ps.identities.identities).length) fail('reading numbers must not identify anybody by itself');
+  step(`«Leer números y colores»: ${ps.numbers.stats.tracks} tracks, ${ps.numbers.stats.readings} readings in ${ps.numbers.stats.crops} crops (${ps.numbers.stats.msPerCrop} ms each on ${ps.numbers.stats.device}); numbers proposed: ${props.map(([tid, t]) => `#${tid} → ${t.proposal.number}`).join(', ')}; two shirt colours; nobody identified until you confirm`);
+  await shot('s07-players');
+  // The action of rally 1 whose player we will name: one that counts, on a track followed for 1 s or more.
+  const arows = await acc.getByTestId('accept-action').evaluateAll((trs) => trs.map((t) => ({ track: t.dataset.track ? Number(t.dataset.track) : null, ms: Number(t.dataset.ms), pending: t.querySelector('input[type=checkbox]').disabled })));
+  const span = (tid) => ps.spans[tid] ? ps.spans[tid].endMs - ps.spans[tid].startMs : 0;
+  const tgt = arows.filter((r) => !r.pending && r.track != null && span(r.track) >= 1000).sort((x, y) => (ntracks[x.track]?.proposal ? 1 : 0) - (ntracks[y.track]?.proposal ? 1 : 0))[0];
+  if (!tgt) fail(`no countable action of rally 1 on a track of 1 s or more: ${JSON.stringify(arows)}`);
+  const T = tgt.track;
+  // Colours → teams: the colour of that track is Borregos.
+  const gH = ntracks[T]?.group ?? 0;
+  await pl.getByTestId(`group-${gH}-H`).click();
+  await pl.getByTestId(`group-${1 - gH}-A`).click();
+  await until(async () => { const x = await api('GET', `/api/vision/library/${vid}/players`); return x.identities.groupTeams[String(gH)] === 'H' && x.identities.groupTeams[String(1 - gH)] === 'A'; }, 15_000, 'colour → team saved');
+  step(`shirt colour → team: colour ${gH} is Borregos, colour ${1 - gH} Halcones (it only proposes the team of tracks nobody identified)`);
+  // Rosters: the numbers the video shows, plus one player whose number it does not read.
+  const rosterIds = await page.evaluate(async ([props, gH, matchId]) => {
+    const post = async (u, b) => { const r = await fetch('/api' + u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); const j = await r.json(); if (!r.ok) throw new Error(u + JSON.stringify(j)); return j; };
+    const m = (await (await fetch(`/api/matches/${matchId}`)).json()).match;
+    const out = {};
+    const add = async (team, n, last) => {
+      const id = (await post('/players', { firstName: 'Jugador', lastName: last, primaryPosition: 'outside_hitter' })).player.id;
+      await post(`/teams/${team === 'H' ? m.homeTeamId : m.awayTeamId}/roster`, { seasonId: m.seasonId, playerId: id, jerseyNumber: n, position: 'outside_hitter' });
+      out[`${team}${n}`] = id;
+    };
+    const seen = new Set();
+    for (const [, t] of props) { const team = t.group === gH ? 'H' : 'A'; const k = team + t.proposal.number; if (seen.has(k)) continue; seen.add(k); await add(team, Number(t.proposal.number), `Lectura${t.proposal.number}`); }
+    await add('H', 99, 'Sinnumero');
+    return { out };
+  }, [props, gH, matchId]);
+  await page.reload();
+  await pl.getByTestId('players-summary').waitFor({ timeout: 60_000 });
+  // Confirm a reading: «Es 16 Lectura16».
+  const confirmRow = pl.getByTestId('player-row').filter({ has: page.getByTestId('player-confirm') }).first();
+  const confirmBtn = confirmRow.getByTestId('player-confirm');
+  await confirmBtn.waitFor({ timeout: 30_000 });
+  const confirmTrack = Number(await confirmRow.getAttribute('data-track'));
+  const confirmText = (await confirmBtn.innerText()).trim();
+  await confirmBtn.click();
+  await until(async () => { ps = await api('GET', `/api/vision/library/${vid}/players`); return ps.identities.identities[confirmTrack]; }, 15_000, 'reading confirmed');
+  const idC = ps.identities.identities[confirmTrack];
+  if (idC.how !== 'lectura' || idC.number !== ntracks[confirmTrack].proposal.number) fail(`confirmed identity: ${JSON.stringify(idC)}`);
+  step(`proposal confirmed: track #${confirmTrack} «${confirmText}» (how: lectura, number ${idC.number})`);
+  // Pick a player by tapping on the video, then name them from the roster.
+  const frs = (await api('GET', `/api/vision/library/${vid}/frames?start=0&end=60000`)).frames.filter((f) => f.p.some((p) => p[0] === T));
+  const frT = frs[Math.floor(frs.length / 2)];
+  const boxT = frT.p.find((p) => p[0] === T);
+  await seekTo(frT.ms);
+  await page.waitForTimeout(700);
+  await pl.getByTestId('players-todo').click();
+  await pl.getByTestId('players-pick').click();
+  const gT = await page.getByTestId('vp-canvas').evaluate((c) => {
+    const v = document.querySelector('[data-testid="video"]'); const r = c.getBoundingClientRect();
+    const s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    return { x: r.left + (r.width - v.videoWidth * s) / 2, y: r.top + (r.height - v.videoHeight * s) / 2, w: v.videoWidth * s, h: v.videoHeight * s };
+  });
+  await page.mouse.click(gT.x + ((boxT[1] + boxT[3]) / 2) * gT.w, gT.y + ((boxT[2] + boxT[4]) / 2) * gT.h);
+  const rowT = pl.locator(`[data-testid="player-row"].focus[data-track="${T}"]`);
+  await rowT.waitFor({ timeout: 15_000 });
+  if (T !== confirmTrack) {
+    await rowT.getByTestId('player-pick-roster').selectOption(`H:${rosterIds.out.H99}`);
+    await until(async () => { ps = await api('GET', `/api/vision/library/${vid}/players`); return ps.identities.identities[T]; }, 15_000, 'roster pick saved');
+    if (ps.identities.identities[T].how !== 'manual' || ps.identities.identities[T].playerId !== rosterIds.out.H99) fail(`picked identity: ${JSON.stringify(ps.identities.identities[T])}`);
+  }
+  const idT = ps.identities.identities[T];
+  step(`«Elegir tocando en el video»: tapped track #${T} at ${(frT.ms / 1000).toFixed(1)} s, its row came first; ${T !== confirmTrack ? 'named «99 Sinnumero» from the Borregos roster (how: manual)' : 'it is the one just confirmed'}`);
+  // The same player on another track at the same time is refused.
+  const clash = Object.keys(ps.spans).map(Number).find((k) => k !== T && !ps.identities.identities[k] && ps.spans[k].startMs < ps.spans[T].endMs && ps.spans[k].endMs > ps.spans[T].startMs);
+  if (clash != null) {
+    const r = await page.evaluate(async ([vid, k, body]) => (await fetch(`/api/vision/library/${vid}/players/tracks/${k}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status, [vid, clash, { playerId: idT.playerId, number: idT.number, team: idT.team, how: 'manual' }]);
+    if (r !== 409) fail(`same player on two tracks at the same time: HTTP ${r}`);
+  }
+  // Suggestions to join a track that was cut (none is fine: this clip may not have any).
+  const nSug = await pl.getByTestId('suggestion').count();
+  if (nSug) {
+    const sTrack = ps.suggestions[0].track;
+    await pl.getByTestId('suggestion-yes').first().click();
+    await until(async () => { ps = await api('GET', `/api/vision/library/${vid}/players`); return ps.identities.identities[sTrack]?.how === 'continuación'; }, 15_000, 'suggestion accepted');
+  }
+  await pl.getByTestId('players-con').click();
+  const nIdent = Object.keys(ps.identities.identities).length;
+  if ((await pl.getByTestId('player-row').count()) !== nIdent) fail('«Identificados» list');
+  step(`${nIdent} players identified${clash != null ? `; the same player on track #${clash} at the same time refused (409)` : ''}; ${nSug ? `${nSug} «¿Es el mismo jugador?» suggestions, the first accepted` : 'no cut track to join on this clip («¿Es el mismo jugador?» stays hidden)'}`);
+  // The names reach the actions and the acceptance: the player's action is written with that player.
+  const label = T === confirmTrack ? confirmText.replace(/^Es /, '') : '99 Sinnumero';
+  const rowA = acc.locator(`[data-testid="accept-action"][data-ms="${tgt.ms}"]`);
+  await rowA.getByTestId('accept-player').getByText(label).waitFor({ timeout: 15_000 });
+  if (await rowA.getByLabel('Lado de la acción').count()) {
+    if ((await rowA.getByLabel('Lado de la acción').inputValue()) !== 'near') fail('the side of the identified action should come from its player (Borregos, near)');
+    await rowA.getByText('por el jugador').waitFor();
+  }
+  if (!(await rowA.locator('input[type=checkbox]').isChecked())) fail('the identified action should be in');
+  // The rest as in phase C: on the near side (a side proposed by a shirt colour is only a proposal).
+  const rowsD = acc.getByTestId('accept-action');
+  for (let i = 0; i < await rowsD.count(); i++) {
+    const row = rowsD.nth(i);
+    const cb = row.locator('input[type=checkbox]');
+    if (await cb.isDisabled() || Number(await row.getAttribute('data-ms')) === tgt.ms) continue;
+    const sel = row.getByLabel('Lado de la acción');
+    if (await sel.count()) await sel.selectOption('near');
+    if (!(await cb.isChecked())) await cb.check();
+  }
+  if (await acc.getByTestId('accept-first-serve').count()) await acc.getByTestId('accept-first-serve').locator('input[type=radio]').first().check();
+  await acc.getByTestId('winner-near').check();
+  await acc.getByTestId('accept-rally-btn').click();
+  await acc.getByTestId('accept-msg').getByText(/Rally 1: aceptado en el partido/).waitFor({ timeout: 30_000 });
+  const dops = (await api('GET', `/api/live/${matchId}/ops?after=0`)).ops;
+  const voided = new Set(dops.filter((o) => o.payload.type === 'void').map((o) => o.payload.targetId));
+  const dacts = dops.filter((o) => o.payload.type === 'action' && !voided.has(o.id));
+  const mine = dacts.find((o) => o.payload.extras.auto.ms === tgt.ms);
+  if (!mine || mine.payload.playerId !== idT.playerId || mine.payload.side !== 'H') fail(`the identified action: ${JSON.stringify(mine?.payload)}`);
+  const named = new Set(arows.filter((r) => r.track != null && ps.identities.identities[r.track]?.playerId).map((r) => r.ms));
+  const wrong = dacts.filter((o) => !named.has(o.payload.extras.auto.ms) && o.payload.playerId !== null);
+  if (wrong.length) fail(`actions of unidentified tracks got a player: ${JSON.stringify(wrong.map((o) => o.payload))}`);
+  step(`«Aceptar el rally» with names: the action at ${(tgt.ms / 1000).toFixed(1)} s written for ${label} (Borregos, side from the player); ${dacts.length - 1} others as before`);
+  await shot('s08-accept-named');
+  await side.getByTestId('view-todas').click();
+  await side.getByTestId('action-player').getByText(label).first().waitFor();
+  step(`the actions list under the video names track #${T} «${label}»`);
 
   // ── A validation label: reserve the video, tap a detected player ──
   await side.getByTestId('examples-box').getByText(/Reserva uno o dos videos/).waitFor();

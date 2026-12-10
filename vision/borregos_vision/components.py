@@ -2,6 +2,7 @@
 
     estado-de-juego   transformers 5.27.0 and its small dependencies, for the game-state classifier (VideoMAE)
     cancha            dill 0.4.1: volleyball_analytics' court model was pickled with it
+    numeros           easyocr 1.7.2 (+ scipy, scikit-image…): reads jersey numbers
 
 Installing a component never changes a package you already have:
 1. the list of installed packages is saved first (componentes/respaldos/<fecha>-antes-de-<componente>.txt);
@@ -45,6 +46,16 @@ COMPONENTS = {
         "expected": {"count": 1, "mb": 0.5},
         "license": "BSD-3-Clause (dill)",
         "why": "El modelo de cancha de volleyball_analytics se guardó con dill: hace falta para abrirlo. Se instala al descargar el modelo «Cancha».",
+    },
+    "numeros": {
+        "label": "Números de camiseta (EasyOCR)",
+        "packages": ["easyocr==1.7.2"],
+        "module": "easyocr",
+        "expected": {"count": 10, "mb": 170},
+        "license": "Apache-2.0 (EasyOCR) · BSD-3-Clause (scipy, scikit-image, shapely, tifffile, lazy-loader), BSD-2-Clause (imageio), "
+                   "MIT (pyclipper), Apache-2.0 (ninja), LGPL-3.0 (python-bidi)",
+        "why": "Lee el número de la camiseta en el recorte del torso de cada jugador seguido, para proponer quién es. Es el único modelo de fuera de "
+               "volleyball_analytics. Se instala al descargar el modelo «Números de camiseta».",
     },
 }
 _LINE = re.compile(r"^\s*([+\-~])\s+([A-Za-z0-9_.\-]+)(?:==|\s@\s)(\S+)")

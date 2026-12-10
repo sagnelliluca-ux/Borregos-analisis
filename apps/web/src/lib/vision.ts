@@ -37,7 +37,7 @@ export interface StackModel {
   sha256: string | null; sha256Found: string | null; downloadedAt: string | null; importedAt: string | null;
   how: 'descarga' | 'importación manual' | 'conservado del motor anterior' | 'prueba' | null;
   /** Models published inside a ZIP on Google Drive: only the useful files leave it. */
-  zip?: { name: string; zipBytes: number; page: string; files: { member: string; file: string; size: number; crc32: string; compressed: number }[] };
+  zip?: { name: string; zipBytes: number; page: string; host?: string; files: { member: string; file: string; size: number; crc32: string; compressed: number }[] };
   bytes?: number;
   /** Optional component it needs (transformers for the game state, dill for the court). */
   component?: string;
@@ -316,6 +316,72 @@ export const acceptanceApi = {
   skip: (videoId: string, r: { startMs: number; endMs: number }, skipped: boolean) =>
     call<{ acceptance: AcceptanceRecord }>('PUT', `/library/${videoId}/acceptance/skips`, { ...r, skipped }),
 };
+
+// ───────────── Players: jersey numbers read per track, your identities, colour groups ─────────────
+export interface NumberReading { ms: number; number: string; conf: number; crop: string | null }
+export interface TrackNumbers {
+  startMs: number; endMs: number; samples: number; readings: NumberReading[];
+  proposal: { number: string; conf: number; reads: number; of: number; share: number; others: { number: string; reads: number; weight: number }[] } | null;
+  color: number[]; rgb: string; group: 0 | 1 | null; odd: boolean; thumb: string | null;
+}
+export interface NumbersResult {
+  schemaVersion: number; createdAt: string; analysis: { finishedAt: string | null };
+  groups: { index: 0 | 1; lab: number[]; rgb: string; tracks: number }[]; tracks: Record<string, TrackNumbers>;
+  stats: { tracks: number; withProposal: number; crops: number; readings: number; seconds: number; msPerCrop: number; device: string };
+}
+export interface Identity { playerId: string | null; number: string | null; team: 'H' | 'A'; how: 'manual' | 'lectura' | 'continuación'; at: string }
+export interface Identities {
+  analysis: string | null; groupTeams: Record<string, 'H' | 'A'>; identities: Record<string, Identity>; rejected: Record<string, string[]>; notLike?: Record<string, string[]>;
+  carried?: { at: string; kept: number; lost: number };
+}
+export interface TrackSpan { startMs: number; endMs: number; first: number[]; last: number[]; n: number; anchor?: { ms: number; box: number[] } }
+export interface PlayerSuggestion { track: string; like: string; playerId: string | null; number: string | null; team: 'H' | 'A'; reason: 'continuación' | 'mismo número'; gapMs?: number; score: number }
+export interface PlayersState {
+  analyzed: boolean; numbers: NumbersResult | null; stale: boolean; identities: Identities | null; suggestions: PlayerSuggestion[];
+  spans: Record<string, TrackSpan>; reader: { model: boolean; component: boolean }; job: Job | null; lastError: Job['error'];
+}
+export const playersApi = {
+  get: (videoId: string) => call<PlayersState>('GET', `/library/${videoId}/players`),
+  readNumbers: (videoId: string) => call<{ job: Job }>('POST', `/library/${videoId}/numbers`, {}),
+  setIdentity: (videoId: string, track: string, b: { playerId: string | null; number: string | null; team: 'H' | 'A'; how: Identity['how'] }) =>
+    call<{ identities: Identities }>('PUT', `/library/${videoId}/players/tracks/${track}`, b),
+  /** `reject`: «it is not number N»; `notLike`: «it is not the player of track K» (no to a suggestion). */
+  clearIdentity: (videoId: string, track: string, reject?: string | null, notLike?: string | null) => {
+    const q = new URLSearchParams();
+    if (reject) q.set('reject', reject);
+    if (notLike) q.set('notLike', notLike);
+    return call<{ identities: Identities }>('DELETE', `/library/${videoId}/players/tracks/${track}${q.size ? `?${q}` : ''}`);
+  },
+  setGroup: (videoId: string, group: 0 | 1, team: 'H' | 'A' | null) => call<{ identities: Identities }>('PUT', `/library/${videoId}/players/groups/${group}`, { team }),
+  cropUrl: (videoId: string, name: string) => `/api/vision/library/${videoId}/players/crops/${encodeURIComponent(name)}`,
+};
+
+/** The match a video belongs to, as the live controllers load it (teams, rosters, dictionary, rules). */
+export async function loadMatchBoot(matchId: string): Promise<import('./live/useLiveMatch').Bootstrap> {
+  const r = await fetch(`/api/live/${matchId}/bootstrap`, { credentials: 'same-origin' });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${r.status}`);
+  return body;
+}
+
+/** What the player page knows about a track: who it is (confirmed), or its team by colour. */
+export interface TrackWho { label: string; playerId: string | null; team: 'H' | 'A' | null; confirmed: boolean }
+export function trackWho(st: PlayersState | null | undefined, boot: import('./live/useLiveMatch').Bootstrap | null | undefined): Record<number, TrackWho> {
+  const out: Record<number, TrackWho> = {};
+  if (!st?.identities) return out;
+  const roster = (t: 'H' | 'A') => (boot ? (t === 'H' ? boot.home.roster : boot.away.roster) : []);
+  for (const [tid, id] of Object.entries(st.identities.identities)) {
+    const p = id.playerId ? roster(id.team).find((x) => x.playerId === id.playerId) : undefined;
+    out[Number(tid)] = { label: p ? `${p.jerseyNumber} ${p.lastName}` : id.number ? `#${id.number}` : 'identificado', playerId: id.playerId, team: id.team, confirmed: true };
+  }
+  for (const [tid, t] of Object.entries(st.numbers?.tracks ?? {})) {
+    const k = Number(tid);
+    if (out[k] || t.odd || t.group == null) continue;
+    const team = st.identities.groupTeams[String(t.group)] ?? null;
+    if (team) out[k] = { label: `#${tid}`, playerId: null, team, confirmed: false };
+  }
+  return out;
+}
 
 // ───────────── Optional components (transformers for «Estado de juego», dill for «Cancha») ─────────────
 export interface ComponentInfo {

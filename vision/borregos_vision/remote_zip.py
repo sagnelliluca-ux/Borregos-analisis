@@ -163,9 +163,23 @@ def _entries(cd: bytes) -> list[dict]:
     return out
 
 
+def _tail(remote: Remote) -> bytes:
+    """The last bytes of the file. Some stores (GitHub's release assets on Azure) refuse a suffix range
+    («bytes=-N», 501): then the size comes from a one-byte read and the tail is asked as an absolute range."""
+    try:
+        return remote.read(f"-{TAIL}")
+    except VisionError as e:
+        if e.code != "network" or not e.hint or not any(c in e.hint for c in ("501", "416")):
+            raise
+    remote.read("0-0")
+    if not remote.total:
+        raise VisionError("network", "El servidor no dice el tamaño del archivo.", "Descárgalo en tu navegador e impórtalo.")
+    return remote.read(f"{max(0, remote.total - TAIL)}-{remote.total - 1}")
+
+
 def index(remote: Remote) -> list[dict]:
     """The ZIP's table of contents, read from its last bytes."""
-    tail = remote.read(f"-{TAIL}")
+    tail = _tail(remote)
     total = remote.total or len(tail)
     i = tail.rfind(b"PK\x05\x06")
     if i < 0:

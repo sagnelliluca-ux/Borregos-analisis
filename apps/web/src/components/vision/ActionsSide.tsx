@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { decodeChain, VISION_SKILL_LABEL, type DecodedAction, type ReviewDecision } from '@volleyscope/domain';
 import { Switch } from '../ui';
 import { fmtMs } from '../../lib/video/api';
-import { ACTION_KEYS, ACTION_LABEL, actionsApi, ENGINE_LABEL, isActive, type ActionEngine } from '../../lib/vision';
+import { ACTION_KEYS, ACTION_LABEL, actionsApi, ENGINE_LABEL, isActive, type ActionEngine, type TrackWho } from '../../lib/vision';
 import { Progress, VisionAlert } from './common';
 
 export interface PickedPlayer { box: [number, number, number, number]; track: number | null; ms: number }
@@ -23,9 +23,11 @@ function flagText(f: string): string {
 }
 
 /** «Acciones» in the Videoteca player: the action model on this video, decoded with the rally rules; pending queue; validation labels. */
-export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, picking, onPicking, picked, onPickedDone }: {
+export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, picking, onPicking, picked, onPickedDone, who = {} }: {
   videoId: string; label: string; canEdit: boolean; analyzed: boolean; seekAndPlay: (ms: number) => void;
   picking: boolean; onPicking: (on: boolean) => void; picked: PickedPlayer | null; onPickedDone: () => void;
+  /** Who each track is, from «Jugadores». */
+  who?: Record<number, TrackWho>;
 }) {
   const qc = useQueryClient();
   const st = useQuery({ queryKey: ['vision-actions-status'], queryFn: actionsApi.status });
@@ -104,6 +106,7 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
                   <span className="num">{fmtMs(a.ms)}</span>
                   <b>{VISION_SKILL_LABEL[a.skill]}</b>
                   <span className="faint">{a.side ? SIDE[a.side] : '¿lado?'}</span>
+                  {a.track != null && who[a.track]?.confirmed && <span data-testid="action-player">{who[a.track]!.label}</span>}
                   <span className={`lvl lvl-${a.level}`}>{Math.round(a.conf * 100)} %</span>
                   <span className={`badge ${STATUS[a.status][1]}`}>{STATUS[a.status][0]}</span>
                   {a.candidate.kind === 'sin-contacto' && <span className="badge" title="Ningún contacto con el balón la explica">Sin contacto</span>}
@@ -129,7 +132,7 @@ export function ActionsSide({ videoId, label, canEdit, analyzed, seekAndPlay, pi
               {decoded.outOfPlay.map((c) => (
                 <div key={c.id} className="action-item st-descartada" data-testid="out-of-play-item">
                   <button className="vp-item" onClick={() => seekAndPlay(Math.max(0, c.ms - 1500))}>
-                    <span className="num">{fmtMs(c.ms)}</span><span className="faint">{c.track != null ? `jugador #${c.track}` : 'sin jugador'}</span>
+                    <span className="num">{fmtMs(c.ms)}</span><span className="faint">{c.track == null ? 'sin jugador' : who[c.track]?.confirmed ? who[c.track]!.label : `jugador #${c.track}`}</span>
                   </button>
                 </div>
               ))}

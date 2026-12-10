@@ -5,7 +5,7 @@ import { computeStats, unratedOf } from './stats.js';
 import { buildActionIndex, type MatchData } from './video.js';
 import { decodeChain, type VisionCandidate, type VisionChain, type VisionClass } from './vision.js';
 import {
-  deduceWinner, firstServeOf, foreignActions, lotPlan, nextRallyIndex, planRally, rallyOps, setStartOp, simulate, type AcceptContext, type PlannedOp,
+  deduceWinner, firstServeOf, foreignActions, lotPlan, nextRallyIndex, planRally, playersFor, rallyOps, setStartOp, simulate, type AcceptContext, type PlannedOp,
 } from './visionAccept.js';
 
 const D = DEFAULT_DICTIONARY;
@@ -80,6 +80,14 @@ describe('accepting video actions into the match (phase C)', () => {
     expect(rallyOps(r, { include: ids, winner: 'far', evaluations: { [ids[1]!]: 'error' } }, { nearTeam: 'H' }, D, CTX).problems)
       .toContain('Solo la última acción del rally puede terminarlo (punto o error)');
     expect(rallyOps(r, { include: ids, winner: null }, { nearTeam: 'H' }, D, CTX).problems).toEqual(['Falta quién ganó el punto']);
+    // An identified track gives the action its player; the others stay «sin identificar».
+    const withPlayer = rallyOps(r, { include: ids, winner: 'far', players: { [ids[0]!]: 'p-16' } }, { nearTeam: 'H' }, D, CTX);
+    expect(withPlayer.ops.map((o) => ('playerId' in o.payload ? o.payload.playerId : 'point'))).toEqual(['p-16', null, null, null, 'point']);
+    // Identities by track: the player goes in only when the identity's team is the team on that side.
+    const tr = r.actions.map((a) => a.track!);
+    const idents = { [tr[0]!]: { playerId: 'p-16', team: 'H' as const }, [tr[3]!]: { playerId: 'p-8', team: 'H' as const }, [tr[1]!]: { playerId: null, team: 'A' as const } };
+    expect(playersFor(r, undefined, { nearTeam: 'H' }, idents)).toEqual({ [ids[0]!]: 'p-16' });  // #4 is far (A) but identified as H: left out
+    expect(playersFor(r, undefined, { nearTeam: 'A' }, idents)).toEqual({ [ids[3]!]: 'p-8' });
     // Swapping which team is near swaps every team.
     const swapped = rallyOps(r, { include: ids, winner: 'far' }, { nearTeam: 'A' }, D, CTX);
     expect(swapped.ops.map((o) => ('side' in o.payload ? o.payload.side : null))).toEqual(['A', 'H', 'H', 'H', 'H']);
@@ -105,6 +113,10 @@ describe('accepting video actions into the match (phase C)', () => {
     expect(lotPlan(decoded, 3, 0.1, { nearTeam: 'H' }, D, RULES, [], CTX).stop).toMatch(/^Rally 4: 1 acción pendiente$/);
     const st = simulate([], low.ops, D, RULES);
     expect(st.sets[0]!.score).toEqual({ H: 1, A: 2 });
+    // Identified tracks give their player in a batch too.
+    const server = decoded.rallies[0]!.actions[0]!;
+    const named = lotPlan(decoded, 0, 0.8, { nearTeam: 'H' }, D, RULES, [], CTX, start, { [server.track!]: { playerId: 'p-16', team: 'H' } });
+    expect(named.ops.filter((o) => o.payload.type === 'action').map((o) => ('playerId' in o.payload ? o.payload.playerId : '-'))).toEqual(['p-16', null, null, null]);
   });
 
   it('a batch stops after the rally that ends the set', () => {

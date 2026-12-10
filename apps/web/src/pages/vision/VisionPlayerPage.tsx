@@ -9,9 +9,10 @@ import { ActionsSide, type PickedPlayer } from '../../components/vision/ActionsS
 import { GameStateBar } from '../../components/vision/GameStateBar';
 import { ProvisionalStatsPanel, type SeqClip } from '../../components/vision/ProvisionalStatsPanel';
 import { AcceptPanel } from '../../components/vision/AcceptPanel';
+import { PlayersPanel } from '../../components/vision/PlayersPanel';
 import { useAuth } from '../../lib/auth';
 import { fmtMs, videoApi } from '../../lib/video/api';
-import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, type AnalysisOptions, type Calibration, type DetFrame, type GameState } from '../../lib/vision';
+import { actionsApi, applyH, COURT_CORNERS, homography, libraryApi, loadMatchBoot, playersApi, trackWho, type AnalysisOptions, type Calibration, type DetFrame, type GameState, type TrackWho } from '../../lib/vision';
 
 /** A decoded action drawn on the video around its moment. */
 interface Mark { ms: number; box: [number, number, number, number] | null; ball: [number, number] | null; label: string; status: string }
@@ -41,7 +42,10 @@ export function VisionPlayerPage() {
   const [calEdit, setCalEdit] = useState<Calibration | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [picking, setPicking] = useState(false);
+  // Tapping a player on the video: for a validation label, or to find that player in «Jugadores».
+  const [pickFor, setPickFor] = useState<'example' | 'player' | null>(null);
+  const picking = pickFor !== null;
+  const [focusTrack, setFocusTrack] = useState<number | null>(null);
   const [picked, setPicked] = useState<PickedPlayer | null>(null);
   const actQ = useQuery({ queryKey: ['vision-actions', id], queryFn: () => actionsApi.actions(id), enabled: !!an.data?.analysis });
   const marks = useMemo<Mark[]>(() => {
@@ -50,6 +54,10 @@ export function VisionPlayerPage() {
     return decodeChain(ch).actions.map((x) => ({ ms: x.ms, box: x.candidate.box ?? null, ball: x.candidate.ball ?? null, label: VISION_SKILL_LABEL[x.skill], status: x.status }));
   }, [actQ.data?.chain]);
   const a = an.data?.analysis ?? null;
+  // Who each track is (confirmed in «Jugadores»), or its team by shirt colour.
+  const playersQ = useQuery({ queryKey: ['vision-players', id], queryFn: () => playersApi.get(id), enabled: !!a });
+  const bootQ = useQuery({ queryKey: ['live-boot', video?.matchId], queryFn: () => loadMatchBoot(video!.matchId), enabled: !!video?.matchId, staleTime: 60_000 });
+  const who = useMemo(() => trackWho(playersQ.data, bootQ.data), [playersQ.data, bootQ.data]);
   // ?t=12345 (e.g. from a validation label in Visión → Modelos → Validación): open at that moment.
   const startAt = Number(search.get('t') ?? '');
   useEffect(() => {
@@ -103,7 +111,7 @@ export function VisionPlayerPage() {
           <div className="vp-stage">
             <VideoPlayer ref={player} src={video ? vapi.streamUrl(id) : null} onTime={onTime} />
             {a && video && <DetectionOverlay key={dataKey} videoId={id} player={player} layers={layers} cal={cal} editing={calEdit} onEdit={setCalEdit}
-              marks={marks} pick={picking} onPick={(pp) => { setPicking(false); setPicked(pp); }} />}
+              marks={marks} pick={picking} names={who} onPick={(pp) => { if (pickFor === 'player') setFocusTrack(pp.track); else setPicked(pp); setPickFor(null); }} />}
           </div>
           {seq && <div className="alert alert-info row-wrap" data-testid="vp-seq">Clip {seq.i + 1} de {seq.clips.length} · {seq.clips[seq.i]!.label}<div className="spacer" />
             <button className="btn btn-sm btn-ghost" onClick={() => { setSeq(null); player.current?.pause(); }}>Detener</button></div>}
@@ -112,9 +120,11 @@ export function VisionPlayerPage() {
             onChanged={(gs: GameState) => qc.setQueryData(['vision-analysis', id], (d: typeof an.data) => (d ? { ...d, gameState: gs } : d))}
             missingHint={st?.gameState === false ? 'Sin estado de juego (saque / juego / sin juego): descarga «Estado de juego» en Visión → Modelos y reanaliza el video.' : null} />}
           {a && actQ.data?.chain && <ProvisionalStatsPanel chain={actQ.data.chain} videoId={id} videoLabel={video?.label ?? 'video'} matchId={video?.matchId ?? null}
-            canEdit={canEdit} seek={seek} playClips={playClips} onError={setErr} />}
+            canEdit={canEdit} seek={seek} playClips={playClips} onError={setErr} who={who} />}
+          {a && <PlayersPanel videoId={id} matchId={video?.matchId ?? null} canEdit={canEdit} seek={seek} focus={focusTrack} onError={setErr}
+            picking={pickFor === 'player'} onPick={(on) => { setPickFor(on ? 'player' : null); if (on) player.current?.pause(); }} />}
           {a && actQ.data?.chain && canEdit && video?.matchId && <AcceptPanel chain={actQ.data.chain} videoId={id} matchId={video.matchId} originMs={video.originMs ?? null}
-            seek={seek} onError={setErr} />}
+            seek={seek} onError={setErr} who={who} />}
           {st && (st.state === 'running' || st.state === 'queued') && (
             <div className="alert alert-info" data-testid="vp-running">{st.state === 'queued' ? 'En cola para analizar…' : `Analizando… ${Math.round((st.progress?.pct ?? 0) * 100)} % · ${st.progress?.message ?? ''}`}</div>
           )}
@@ -136,9 +146,9 @@ export function VisionPlayerPage() {
               )}
             </div>
           </section>
-          {st && <ActionsSide videoId={id} label={video?.label ?? 'video'} canEdit={canEdit} analyzed={!!a}
+          {st && <ActionsSide who={who} videoId={id} label={video?.label ?? 'video'} canEdit={canEdit} analyzed={!!a}
             seekAndPlay={(ms) => { player.current?.seek(ms); void player.current?.play(); }}
-            picking={picking} onPicking={(on) => { setPicking(on); setPicked(null); if (on) player.current?.pause(); }} picked={picked} onPickedDone={() => setPicked(null)} />}
+            picking={pickFor === 'example'} onPicking={(on) => { setPickFor(on ? 'example' : null); setPicked(null); if (on) player.current?.pause(); }} picked={picked} onPickedDone={() => setPicked(null)} />}
           {a && <>
             <section className="panel">
               <div className="panel-head"><h2>Capas</h2></div>
@@ -260,17 +270,17 @@ function CalibrationPanel({ videoId, cal, editing, onEditing, cams, canEdit, cur
 }
 
 /** Canvas over the video: boxes, ball, trajectory and court, synchronised with the frame on screen. */
-function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks, pick, onPick }: {
+function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks, pick, onPick, names }: {
   videoId: string; player: React.RefObject<PlayerHandle | null>; layers: Layers; cal: Calibration | null;
   editing: Calibration | null; onEdit: (c: Calibration) => void;
-  marks: Mark[]; pick: boolean; onPick: (p: PickedPlayer) => void;
+  marks: Mark[]; pick: boolean; onPick: (p: PickedPlayer) => void; names: Record<number, TrackWho>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const cache = useRef(new Map<number, DetFrame[] | 'loading'>());
   const [rect, setRect] = useState({ dx: 0, dy: 0, w: 1, h: 1, W: 1, H: 1 });
   const drag = useRef<number | null>(null);
-  const state = useRef({ layers, cal, marks, pick });
-  state.current = { layers, cal, marks, pick };
+  const state = useRef({ layers, cal, marks, pick, names });
+  state.current = { layers, cal, marks, pick, names };
 
   const geometry = useCallback(() => {
     const v = player.current?.el;
@@ -337,7 +347,12 @@ function DetectionOverlay({ videoId, player, layers, cal, editing, onEdit, marks
       ctx.lineWidth = 2; ctx.font = '600 11px system-ui, sans-serif';
       for (const [tid, x1, y1, x2, y2] of f.p) {
         ctx.strokeStyle = '#2f80ff'; ctx.strokeRect(X(x1), Y(y1), (x2 - x1) * g.w, (y2 - y1) * g.h);
-        if (L.ids) { const t = `#${tid}`; const tw = ctx.measureText(t).width + 8; ctx.fillStyle = '#2f80ff'; ctx.fillRect(X(x1), Y(y1) - 15, tw, 15); ctx.fillStyle = '#fff'; ctx.fillText(t, X(x1) + 4, Y(y1) - 4); }
+        if (L.ids) {
+          const w = state.current.names[tid];
+          const t = w?.confirmed ? w.label : `#${tid}`;
+          const tw = ctx.measureText(t).width + 8;
+          ctx.fillStyle = w?.confirmed ? '#1fa971' : '#2f80ff'; ctx.fillRect(X(x1), Y(y1) - 15, tw, 15); ctx.fillStyle = '#fff'; ctx.fillText(t, X(x1) + 4, Y(y1) - 4);
+        }
       }
     }
     if (L.trail) {

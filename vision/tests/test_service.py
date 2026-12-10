@@ -29,14 +29,14 @@ def test_token_required(data_dir):
 def test_status_says_what_the_stack_has(client):
     s = client.get("/status").json()
     assert s["version"] == "2.0.0" and s["stack"]["ready"] is False
-    assert s["stack"]["missing"] == ["balon", "jugadores", "cancha", "estado", "acciones"]
+    assert s["stack"]["missing"] == ["balon", "jugadores", "cancha", "estado", "acciones", "numeros"]
     # The routes of what was removed are gone.
     for path in ("/frames", "/datasets", "/models", "/videos"):
         assert client.get(path).status_code == 404
     assert client.post("/train", json={}).status_code in (404, 405)
     st = client.get("/stack").json()
-    assert [m["key"] for m in st["models"]] == ["balon", "jugadores", "cancha", "estado", "acciones"]
-    assert st["ready"] is False and st["backups"] == [] and {c["key"] for c in st["components"]} == {"estado-de-juego", "cancha"}
+    assert [m["key"] for m in st["models"]] == ["balon", "jugadores", "cancha", "estado", "acciones", "numeros"]
+    assert st["ready"] is False and st["backups"] == [] and {c["key"] for c in st["components"]} == {"estado-de-juego", "cancha", "numeros"}
 
 
 def test_queue_cancel_and_interrupted(data_dir):

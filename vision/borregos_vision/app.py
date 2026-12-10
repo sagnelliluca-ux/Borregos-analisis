@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import VERSION, components, gpu, library_api, live, stack
 from .actions import api as actions_api
+from .players import api as players_api
 from .errors import VisionError
 from .jobs import Ctx, Jobs
 from .store import Paths
@@ -38,7 +39,7 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
 
     jobs = Jobs(p, {
         "stack-download": h_stack_download, "component": h_component,
-        **library_api.handlers(p, library), **actions_api.handlers(p, library),
+        **library_api.handlers(p, library), **actions_api.handlers(p, library), **players_api.handlers(p, library),
     })
     app.state.jobs = jobs
     app.state.paths = p
@@ -154,6 +155,7 @@ def create_app(data_dir: str, token: str | None = None, videos_dir: str | None =
 
     app.include_router(library_api.router(p, jobs, library))
     app.include_router(actions_api.router(p, jobs, library))
+    app.include_router(players_api.router(p, jobs, library))
 
     @app.on_event("shutdown")
     def _stop():

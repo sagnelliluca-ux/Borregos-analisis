@@ -28,7 +28,7 @@ class RangeServer:
 
     def __init__(self, data: bytes):
         self.data = data
-        self.mode = "file"      # file | warning | quota | no-range
+        self.mode = "file"      # file | warning | quota | no-range | no-suffix (GitHub release assets)
         self.requests: list[str | None] = []
         srv = self
 
@@ -52,6 +52,9 @@ class RangeServer:
                     self.wfile.write(body)
                     return
                 d = srv.data
+                if rng and srv.mode == "no-suffix" and rng.startswith("bytes=-"):
+                    self.send_error(501, "Unsupported client range")
+                    return
                 if rng and srv.mode != "no-range":
                     a, _, b = rng.split("=", 1)[1].partition("-")
                     start, end = (len(d) - int(b), len(d) - 1) if a == "" else (int(a), int(b) if b else len(d) - 1)
@@ -104,6 +107,8 @@ def test_only_the_member_travels_and_its_size_and_crc_are_checked(tmp_path):
         with pytest.raises(VisionError) as e:
             fetch_member(srv.url, MEMBER, tmp_path / "q.pt")
         assert e.value.code == "drive_blocked" and "Importar ZIP descargado" in e.value.hint and not (tmp_path / "q.pt").exists()
+        srv.mode = "no-suffix"  # GitHub's release assets refuse «bytes=-N»: the size first, then an absolute range
+        assert fetch_member(srv.url, MEMBER, tmp_path / "s.pt")["bytes"] == len(payload) and "bytes=0-0" in srv.requests
         srv.mode = "no-range"  # a server that ignores Range: a small ZIP is still read, from memory
         assert fetch_member(srv.url, MEMBER, tmp_path / "n.pt")["bytes"] == len(payload)
     finally:
@@ -239,6 +244,8 @@ def test_the_stack_names_its_components():
     assert stack.MODELS["estado"]["component"] == "estado-de-juego" and stack.MODELS["cancha"]["component"] == "cancha"
     assert components.COMPONENTS["cancha"]["packages"] == ["dill==0.4.1"]
     assert stack.REQUIRED_FOR_ANALYSIS == ("balon", "jugadores")
+    assert stack.MODELS["numeros"]["component"] == "numeros" and components.COMPONENTS["numeros"]["packages"] == ["easyocr==1.7.2"]
+    assert "No es de volleyball_analytics" in stack.MODELS["numeros"]["source"]["note"]
     for k in stack.ORDER:  # every model has its source and licence on its card
         m = stack.MODELS[k]
         assert m["license"]["name"] and m["source"] and m["label"]

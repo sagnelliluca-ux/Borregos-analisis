@@ -4,6 +4,7 @@ camera profiles and «Medir rendimiento». Videos are addressed by their Videote
 belongs to the user's organisation before forwarding)."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import cv2
@@ -91,8 +92,9 @@ def router(p: Paths, jobs: Jobs, videos_dir: Path | None) -> APIRouter:
     @r.delete("/library/{vid}/analysis")
     def delete_analysis(vid: str):
         vdir = vdir_of(vid)
-        for f in ("analysis.json", "detections.sqlite", "gamestate.json"):
+        for f in ("analysis.json", "detections.sqlite", "gamestate.json", "numeros.json", "seguimientos.json"):
             (vdir / f).unlink(missing_ok=True)
+        shutil.rmtree(vdir / "numeros", ignore_errors=True)  # crops of tracks that no longer exist
         return {"ok": True}
 
     @r.get("/library/{vid}/frames")

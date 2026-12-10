@@ -6,6 +6,8 @@
     cancha      YOLOv8m-seg, the court → automatic calibration          Google Drive · court_segment.zip
     estado      VideoMAE-base, SERVICE / PLAY / NO-PLAY per 1 s window  Google Drive · game-state.zip
     acciones    YOLOv8n, serve / receive / set / spike / block (+ ball)  Google Drive · action_detection.zip
+    numeros     EasyOCR (CRAFT + english_g2), jersey numbers             GitHub · JaidedAI/EasyOCR releases — NOT from
+                volleyball_analytics: the text reader you chose to propose jersey numbers
 
 Only the useful file(s) leave each ZIP (HTTP ranges, see remote_zip.py); size and CRC-32 come from the ZIP's own
 index and are pinned here, and the SHA-256 found on the first download is pinned too: a different file is refused.
@@ -142,8 +144,33 @@ MODELS: dict[str, dict] = {
                    "En transmisiones casi no detecta acciones por sí solo: el contacto con el balón dispara y él nombra la acción.",
                    "Hasta que lo evalúes en tus videos, sus puntuaciones cuentan ×0,8 (más pendientes)."],
     },
+    "numeros": {
+        "label": "Números de camiseta", "role": "Lee el número de la camiseta de cada jugador seguido para proponer quién es (siempre lo confirmas tú)",
+        "model": "EasyOCR 1.7.2: detector de texto CRAFT + reconocedor english_g2, solo dígitos", "task": "ocr", "imgsz": 0,
+        "url": "https://github.com/JaidedAI/EasyOCR/releases/download/pre-v1.1.6/craft_mlt_25k.zip",
+        "zip": {"name": "craft_mlt_25k.zip y english_g2.zip", "host": "GitHub", "zipBytes": 77251756 + 14040947,
+                "page": "https://github.com/JaidedAI/EasyOCR/releases",
+                "files": [{"member": "craft_mlt_25k.pth", "file": "craft_mlt_25k.pth", "size": 83152330, "crc32": "6fe6348f", "compressed": 77251544,
+                           "sha256": "4a5efbfb48b4081100544e75e1e2b57f8de3d84f213004b14b85fd4b3748db17",
+                           "url": "https://github.com/JaidedAI/EasyOCR/releases/download/pre-v1.1.6/craft_mlt_25k.zip", "zipBytes": 77251756},
+                          {"member": "english_g2.pth", "file": "english_g2.pth", "size": 15143997, "crc32": "f6d6577c", "compressed": 14040741,
+                           "sha256": "e2272681d9d67a04e2dff396b6e95077bc19001f8f6d3593c307b9852e1c29e8",
+                           "url": "https://github.com/JaidedAI/EasyOCR/releases/download/v1.3/english_g2.zip", "zipBytes": 14040947}]},
+        "sha256": "4a5efbfb48b4081100544e75e1e2b57f8de3d84f213004b14b85fd4b3748db17", "component": "numeros",
+        "source": {"repo": "https://github.com/JaidedAI/EasyOCR", "release": "pre-v1.1.6 y v1.3", "asset": "craft_mlt_25k.zip, english_g2.zip",
+                   "author": "JaidedAI (detector CRAFT de Clova AI)",
+                   "note": "No es de volleyball_analytics: es el lector de texto que elegiste para proponer números de camiseta. "
+                           "Las huellas MD5 publicadas por EasyOCR coinciden (2f8227d2…, 5864788e…)."},
+        "license": {"name": "Apache-2.0 (EasyOCR) · MIT (CRAFT, Clova AI)",
+                    "text": "Pesos publicados por JaidedAI en las versiones de EasyOCR. El detector parte de CRAFT (Clova AI, MIT). Entrenados con texto "
+                            "general, no con camisetas: lo que lean se mide en tus videos y siempre lo confirmas.",
+                    "urls": ["https://github.com/JaidedAI/EasyOCR/blob/master/LICENSE", "https://github.com/clovaai/CRAFT-pytorch/blob/master/LICENSE"]},
+        "limits": ["Solo lee el número cuando se ve: espalda o pecho hacia la cámara, buena resolución y sin desenfoque.",
+                   "Lee dígitos sueltos de 1 o 2 cifras; un 1 y un 7 o un 6 y un 8 pueden confundirse a distancia.",
+                   "Propone; no asigna: cada número lo confirmas o corriges tú."],
+    },
 }
-ORDER = ["balon", "jugadores", "cancha", "estado", "acciones"]
+ORDER = ["balon", "jugadores", "cancha", "estado", "acciones", "numeros"]
 REQUIRED_FOR_ANALYSIS = ("balon", "jugadores")
 
 
@@ -277,15 +304,19 @@ def download(p: Paths, key: str, progress: Callable[[float, str], None] = lambda
         got_main, transferred = None, 0
         fs = m["zip"]["files"]
         total = sum(f["compressed"] for f in fs)
+        zip_bytes = 0
         for f in fs:
             base = transferred
-            got = fetch_member(m["url"], f["member"], d / f["file"], expected_size=f["size"], expected_crc=f["crc32"], what=what,
+            got = fetch_member(f.get("url", m["url"]), f["member"], d / f["file"], expected_size=f["size"], expected_crc=f["crc32"], what=what,
                                progress=lambda x, msg, b=base, c=f["compressed"]: progress((b + x * c) / total, msg), cancelled=cancelled)
             if got is None:
                 return {"key": key, "cancelled": True}
+            _check_file_sha(p, key, f, got["sha256"])
             transferred += got["transferred"]
+            zip_bytes += got["zipBytes"] if f.get("url") else 0
             got_main = got_main or got
-        rec = {"sha256": got_main["sha256"], "bytes": sum(f["size"] for f in fs), "transferred": transferred, "zipBytes": got_main["zipBytes"]}
+        rec = {"sha256": got_main["sha256"], "bytes": sum(f["size"] for f in fs), "transferred": transferred,
+               "zipBytes": zip_bytes or got_main["zipBytes"]}
     else:
         got = _fetch(m["url"], path(p, key), m.get("bytes"), what, progress, cancelled)
         if got is None:
@@ -304,7 +335,25 @@ def import_file(p: Paths, key: str, upload: Path, filename: str) -> dict:
     what = f"el modelo «{m['label']}»"
     d = folder(p, key)
     fs = m["zip"]["files"]
-    if filename.lower().endswith(".zip"):
+    if filename.lower().endswith(".zip") and any(f.get("url") for f in fs):
+        # A model made of several ZIPs: each upload brings the files it contains; it is ready when all are there.
+        found = 0
+        for f in fs:
+            try:
+                got = extract_member(upload, f["member"], d / f["file"], expected_size=f["size"], expected_crc=f["crc32"], what=what)
+            except VisionError as e:
+                if e.code == "bad_zip" and "no contiene" in e.message:
+                    continue
+                raise
+            _check_file_sha(p, key, f, got["sha256"])
+            found += 1
+        if not found:
+            raise VisionError("bad_param", f"Ese ZIP no es ninguno de los del modelo ({m['zip']['name']}).")
+        missing = [f["file"] for f in fs if not (d / f["file"]).exists()]
+        if missing:
+            return {"key": key, "partial": True, "missing": missing}
+        main = {"sha256": sha256(d / fs[0]["file"])}
+    elif filename.lower().endswith(".zip"):
         got = [extract_member(upload, f["member"], d / f["file"], expected_size=f["size"], expected_crc=f["crc32"], what=what) for f in fs]
         main = got[0]
     elif len(fs) == 1 and upload.stat().st_size == fs[0]["size"]:
@@ -317,6 +366,13 @@ def import_file(p: Paths, key: str, upload: Path, filename: str) -> dict:
     update_record(p, key, {"sha256": main["sha256"], "bytes": sum(f["size"] for f in fs), "importedAt": now_iso(),
                            "how": "importación manual", "filename": filename, "downloadedAt": None})
     return {"key": key, "sha256": main["sha256"]}
+
+
+def _check_file_sha(p: Paths, key: str, f: dict, got: str) -> None:
+    """A file with its own pinned SHA-256 (models made of several files): a different one is removed."""
+    if f.get("sha256") and got != f["sha256"]:
+        (folder(p, key) / f["file"]).unlink(missing_ok=True)
+        raise VisionError("checksum", f"El archivo {f['file']} no es el esperado (SHA-256).", "El archivo publicado cambió o está dañado. No se usó.")
 
 
 def import_limit(key: str) -> int:
@@ -336,6 +392,11 @@ def _verify(p: Paths, key: str, got_sha: str) -> None:
         if m["sha256"] and got_sha != m["sha256"]:
             raise VisionError("checksum", f"El modelo «{m['label']}» no es el esperado (SHA-256).",
                               "El archivo publicado cambió o está dañado. No se usó.")
+        if m["task"] == "ocr":
+            for f in m["zip"]["files"]:
+                if not (folder(p, key) / f["file"]).exists() or (f.get("sha256") and sha256(folder(p, key) / f["file"]) != f["sha256"]):
+                    raise VisionError("checksum", f"El archivo {f['file']} falta o no es el esperado.")
+            return
         if m["task"] == "videomae":
             cfg = read_json(folder(p, key) / "config.json", {}) or {}
             if cfg.get("model_type") != "videomae" or sorted((cfg.get("label2id") or {})) != ["no-play", "play", "service"]:

@@ -43,6 +43,21 @@ Las métricas que publica el autor (mAP50 0,95–0,995, exactitud 0,99) se muest
 validación son fotogramas vecinos de los mismos videos del entrenamiento. La medida que cuenta es la de tus videos de
 validación (Visión → Modelos → Validación).
 
+### Números de camiseta (opcional): EasyOCR
+
+**No es de volleyball_analytics**: es el lector de texto elegido para proponer el número de la camiseta de cada
+jugador seguido (Visión → Modelos → «Números de camiseta»). Solo propone; quién es cada jugador lo confirmas tú.
+Los dos pesos son los que publica EasyOCR en sus versiones de GitHub; de cada ZIP solo viaja el archivo útil. La
+huella SHA-256 está fijada en `stack.py`, y las MD5 que publica EasyOCR coinciden.
+
+| Archivo | Qué es | Licencia | Fuente y huella |
+|---|---|---|---|
+| `craft_mlt_25k.pth` (83 152 330 bytes) | Detector de texto CRAFT | **MIT** (CRAFT, Clova AI — https://github.com/clovaai/CRAFT-pytorch) · Apache-2.0 (EasyOCR) | https://github.com/JaidedAI/EasyOCR/releases/download/pre-v1.1.6/craft_mlt_25k.zip — CRC-32 `6fe6348f`, SHA-256 `4a5efbfb…db17`, MD5 `2f8227d2…` |
+| `english_g2.pth` (15 143 997 bytes) | Reconocedor (alfabeto latino; la app solo admite dígitos) | **Apache-2.0** (EasyOCR, JaidedAI — https://github.com/JaidedAI/EasyOCR) | https://github.com/JaidedAI/EasyOCR/releases/download/v1.3/english_g2.zip — CRC-32 `f6d6577c`, SHA-256 `e2272681…29e8`, MD5 `5864788e…` |
+
+Entrenados con texto general, no con camisetas de voleibol: su acierto en tus videos no está medido. EasyOCR nunca
+descarga nada por su cuenta (`download_enabled=False`): usa solo estos dos archivos comprobados.
+
 ### Paquetes de Python
 
 | Componente | Licencia | Notas |
@@ -56,6 +71,12 @@ validación (Visión → Modelos → Validación).
 | FastAPI / Starlette / Uvicorn | MIT / BSD-3-Clause | |
 | **transformers** 5.27.0 y sus dependencias (huggingface-hub, tokenizers, safetensors, …) | Apache-2.0 (y MIT / BSD en las dependencias) | Componente opcional «Estado de juego»: se instala al descargar ese modelo, desde PyPI con uv, sin cambiar ningún paquete que ya tengas (copia previa de la lista y comando para deshacerlo) |
 | **dill** 0.4.1 | BSD-3-Clause | Componente opcional «Cancha»: el modelo de cancha se guardó con dill. Mismo procedimiento que el anterior |
+| **easyocr** 1.7.2 | Apache-2.0 | Componente opcional «Números de camiseta». Mismo procedimiento: agrega 10 paquetes (~172 MB) y no cambia ninguno de los que ya tienes (verificado: 94 sin cambios) |
+| scipy 1.18.1 · scikit-image 0.26.0 · shapely 2.2.0 · tifffile 2026.11.26 · lazy-loader 0.6 | BSD-3-Clause | Dependencias de easyocr |
+| imageio 2.38.2 | BSD-2-Clause | Dependencia de easyocr |
+| pyclipper 1.4.0 | MIT | Dependencia de easyocr |
+| ninja 1.13.2 | Apache-2.0 | Dependencia de easyocr |
+| **python-bidi** 0.6.12 | **LGPL-3.0** | Dependencia de easyocr (texto bidireccional; la app no la usa directamente). Se instala como paquete aparte y sin modificar, en el entorno de Python de tu computadora; no va dentro del .exe |
 
 ### Ya no se usan
 

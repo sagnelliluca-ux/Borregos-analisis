@@ -4,7 +4,7 @@
  * The match is an append-only operation log replayed in order (match.ts), so accepted actions go in rally by rally,
  * in the order of the video. For each rally this module plans the operations:
  *   - one `action` per accepted action: the team from the court side (which team is on the camera's near side in
- *     this set is your choice), the player «sin identificar» (null), the skill from the detection, the evaluation you
+ *     this set is your choice), the player when its track is identified (else «sin identificar»), the skill from the detection, the evaluation you
  *     chose or «sin calificar», and `extras.auto` (engine, confidence, video, moment, review, batch);
  *   - the rally's `point`, for the team that won it — deduced from the rules (the team that wins a rally serves the
  *     next one) and confirmed by you — unless the last written action already ends the rally (an ace, a kill…).
@@ -36,6 +36,8 @@ export interface RallyChoice {
   evaluations?: Record<string, string>;
   /** Court side of an action the detection could not place. */
   sides?: Record<string, CourtSide>;
+  /** The player of an action, when its track is identified (you confirmed who it is); default «sin identificar». */
+  players?: Record<string, string | null>;
   /** Who won the rally, unless the last written action already ends it. */
   winner: CourtSide | null;
 }
@@ -44,7 +46,24 @@ export interface PlannedAction { action: DecodedAction; writable: boolean; why: 
 
 export const teamOf = (court: CourtSide, setup: AcceptSetup): Side => (court === 'near' ? setup.nearTeam : other(setup.nearTeam));
 export const courtOfTeam = (team: Side, setup: AcceptSetup): CourtSide => (team === setup.nearTeam ? 'near' : 'far');
-const at = (ctx: AcceptContext, ms: number) => new Date(ctx.baseMs + Math.max(0, ms)).toISOString();
+
+/** A track you identified on the video: who it is (null: only the team is known) and their team. */
+export interface TrackIdentity { playerId: string | null; team: Side }
+
+/**
+ * The player of each action whose track you identified — only when the identity's team is the team on the action's
+ * side. When they disagree the action stays «sin identificar» (the screen shows the mismatch; nothing is guessed).
+ */
+export function playersFor(r: AcceptRally, sides: Record<string, CourtSide> | undefined, setup: AcceptSetup, ids: Record<number, TrackIdentity>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const a of r.actions) {
+    const w = a.track != null ? ids[a.track] : undefined;
+    const court = a.side ?? sides?.[a.id] ?? null;
+    if (w?.playerId && court && teamOf(court, setup) === w.team) out[a.id] = w.playerId;
+  }
+  return out;
+}
+const at =(ctx: AcceptContext, ms: number) => new Date(ctx.baseMs + Math.max(0, ms)).toISOString();
 
 /** Which actions of a rally can be written as they are, and why not. */
 export function planRally(r: AcceptRally): PlannedAction[] {
@@ -97,7 +116,7 @@ export function rallyOps(r: AcceptRally, choice: RallyChoice, setup: AcceptSetup
       source: 'vision', engine: ctx.engine, confidence: Math.round(Math.min(1, Math.max(0, a.conf)) * 1000) / 1000, videoId: ctx.videoId, ms: a.ms,
       review: a.status === 'auto' ? 'auto' : a.status, batchId: ctx.batchId,
     };
-    ops.push({ payload: { type: 'action', side: team, playerId: null, skill: a.skill, evaluation, extras: { auto } }, createdAt: at(ctx, a.ms) });
+    ops.push({ payload: { type: 'action', side: team, playerId: choice.players?.[a.id] ?? null, skill: a.skill, evaluation, extras: { auto } }, createdAt: at(ctx, a.ms) });
     if (ev.outcome !== 'continue') endsWith = { team, outcome: ev.outcome };
   });
   let winner: Side | null = null;
@@ -130,7 +149,7 @@ export const MAX_LOT = 60;
  * ends a set. `prefix` are operations that go first (e.g. the set start).
  */
 export function lotPlan(decoded: DecodedChain, from: number, threshold: number, setup: AcceptSetup, dict: CodingDictionary, rules: MatchRules,
-  existing: MatchOp[], ctx: AcceptContext, prefix: PlannedOp[] = []): LotPlan {
+  existing: MatchOp[], ctx: AcceptContext, prefix: PlannedOp[] = [], ids: Record<number, TrackIdentity> = {}): LotPlan {
   const out: LotPlan = { rallies: [], ops: [...prefix], stop: null };
   for (let k = from; k < decoded.rallies.length && out.rallies.length < MAX_LOT; k++) {
     const r = decoded.rallies[k]!;
@@ -143,7 +162,7 @@ export function lotPlan(decoded: DecodedChain, from: number, threshold: number, 
     if (weak) { out.stop = `${label}: una acción tiene ${Math.round(weak.conf * 100)} %, por debajo del umbral (${Math.round(threshold * 100)} %)`; break; }
     const w = deduceWinner(decoded, k);
     if (!w.court) { out.stop = `${label}: ${w.reason.replace(/: elige.*$/, '')}`; break; }
-    const choice: RallyChoice = { include: r.actions.map((a) => a.id), winner: w.court };
+    const choice: RallyChoice = { include: r.actions.map((a) => a.id), winner: w.court, players: playersFor(r, undefined, setup, ids) };
     const planned = rallyOps(r, choice, setup, dict, ctx);
     if (planned.problems.length) { out.stop = `${label}: ${planned.problems[0]}`; break; }
     const state = simulate(existing, [...out.ops, ...planned.ops], dict, rules);

@@ -97,7 +97,7 @@ describe('/api/vision routes', () => {
     const h = { cookie: c.cookie, 'x-vision': '1' };
     const st = await app.inject({ method: 'GET', url: '/api/vision/status', headers: h });
     expect(st.statusCode, st.body).toBe(200);
-    expect(st.json().stack).toMatchObject({ ready: false, missing: ['balon', 'jugadores', 'cancha', 'estado', 'acciones'] });
+    expect(st.json().stack).toMatchObject({ ready: false, missing: ['balon', 'jugadores', 'cancha', 'estado', 'acciones', 'numeros'] });
     // Python errors keep their shape (code, message, hint).
     const bad = await app.inject({ method: 'POST', url: '/api/vision/stack/nada/download', headers: { ...h, 'content-type': 'application/json' }, payload: {} });
     expect(bad.statusCode).toBe(400);

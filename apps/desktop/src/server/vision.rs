@@ -543,7 +543,8 @@ mod tests {
         for f in ["pipeline/runtime.py", "pipeline/analyze.py", "pipeline/ball.py", "pipeline/players.py", "pipeline/calibration.py", "pipeline/results.py", "pipeline/bench.py", "library_api.py",
                   "live.py", "actions/__init__.py", "actions/api.py", "actions/job.py", "actions/engines.py", "actions/examples.py",
                   "actions/contacts.py", "actions/detector.py", "actions/chain.py", "actions/validation.py",
-                  "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py", "gamestate/segments.py"] {
+                  "remote_zip.py", "components.py", "gamestate/__init__.py", "gamestate/preprocess.py", "gamestate/segments.py",
+                  "actions/acceptance.py", "players/__init__.py", "players/numbers.py", "players/identities.py", "players/api.py"] {
             assert!(APP.get_file(f).is_some(), "{f} missing from the embedded module");
         }
         // The code of the models before the stack is gone (they live, untouched, in the backup of the data folder).

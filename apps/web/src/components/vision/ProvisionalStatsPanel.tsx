@@ -5,6 +5,7 @@ import {
   type DecodedAction, type StatSide, type VisionChain, type VisionSkill,
 } from '@volleyscope/domain';
 import { fmtMs, videoApi } from '../../lib/video/api';
+import type { TrackWho } from '../../lib/vision';
 
 export interface SeqClip { startMs: number; endMs: number; label: string }
 type StatPick = { skill: VisionSkill; side: StatSide | 'all' };
@@ -17,9 +18,9 @@ const STATUS: Record<DecodedAction['status'], [string, string]> = {
  * Each number opens the actions it is made of: go to one, play their clips one after the other, or save them as a
  * playlist (clips of this video, tagged «visión» and «provisional») to use in Análisis de video.
  */
-export function ProvisionalStatsPanel({ chain, videoId, videoLabel, matchId, canEdit, seek, playClips, onError }: {
+export function ProvisionalStatsPanel({ chain, videoId, videoLabel, matchId, canEdit, seek, playClips, onError, who = {} }: {
   chain: VisionChain; videoId: string; videoLabel: string; matchId: string | null; canEdit: boolean;
-  seek: (ms: number) => void; playClips: (clips: SeqClip[]) => void; onError: (e: unknown) => void;
+  seek: (ms: number) => void; playClips: (clips: SeqClip[]) => void; onError: (e: unknown) => void; who?: Record<number, TrackWho>;
 }) {
   const decoded = useMemo(() => decodeChain(chain), [chain]);
   const st = useMemo(() => provisionalStats(chain, decoded), [chain, decoded]);
@@ -115,7 +116,7 @@ export function ProvisionalStatsPanel({ chain, videoId, videoLabel, matchId, can
           <div className="vp-list">{listed.map((a) => (
             <button key={a.id} className="vp-item" onClick={() => seek(clipOf(a).startMs)} data-testid="stats-item">
               <span className="num">{fmtMs(a.ms)}</span><b>{VISION_SKILL_LABEL[a.skill]}</b>
-              <span className="faint">rally {a.rally + 1}{a.track != null ? ` · jugador #${a.track}` : ''}</span>
+              <span className="faint">rally {a.rally + 1}{a.track != null ? (who[a.track]?.confirmed ? ` · ${who[a.track]!.label}` : ` · seguimiento #${a.track}`) : ''}</span>
               <span className={`lvl lvl-${a.level}`}>{Math.round(a.conf * 100)} %</span>
               <span className={`badge ${STATUS[a.status][1]}`}>{STATUS[a.status][0]}</span>
             </button>

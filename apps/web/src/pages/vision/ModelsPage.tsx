@@ -29,7 +29,7 @@ export function ModelsPage() {
   return (
     <div className="page vision">
       <PageHeader eyebrow="Visión" title="Modelos"
-        subtitle="Los modelos de volleyball_analytics: balón, jugadores, cancha, estado de juego y acciones. Se descargan una vez y se comprueban."
+        subtitle="Los modelos de volleyball_analytics (balón, jugadores, cancha, estado de juego y acciones) y el lector de números de camiseta. Se descargan una vez y se comprueban."
         actions={<div className="vision-head-badges">
           {mod.data && !ready && <span className="badge badge-warning" data-testid="module-state">Módulo sin instalar</span>}
           {ready && st.data && (st.data.stack.ready

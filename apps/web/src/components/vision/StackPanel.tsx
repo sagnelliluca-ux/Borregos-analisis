@@ -36,14 +36,15 @@ export function StackPanel({ canEdit }: { canEdit: boolean }) {
     <div className="stack">
       <VisionAlert error={err} />
       <section className="panel" data-testid="stack-panel">
-        <div className="panel-head"><h2>Modelos de volleyball_analytics</h2><div className="spacer" />
+        <div className="panel-head"><h2>Modelos</h2><div className="spacer" />
           {canEdit && missing.length > 0 && <button className="btn btn-sm btn-primary" disabled={busy} data-testid="stack-download-all"
             onClick={() => download(missing.map((m) => m.key))}>Descargar lo que falta ({MB(missing.reduce((a, m) => a + m.transferMb, 0))})</button>}
         </div>
         <div className="panel-body stack">
-          <p className="faint">La app usa solo los modelos del proyecto <b>volleyball_analytics</b> y el modelo de personas de Ultralytics que ese proyecto usa.
+          <p className="faint">La app analiza con los modelos del proyecto <b>volleyball_analytics</b> y el modelo de personas de Ultralytics que ese proyecto usa;
+            aparte, opcional, el lector de números de camiseta (EasyOCR), que solo propone quién es cada jugador.
             Cada archivo se descarga una vez y se comprueba (tamaño, CRC-32 y huella SHA-256 fijada) antes de usarse; uno distinto se rechaza.
-            De los ZIP de Google Drive solo viaja el archivo útil. Uso personal, no comercial.</p>
+            De los ZIP solo viaja el archivo útil. Uso personal, no comercial.</p>
           <div className={s.ready ? 'text-success' : 'vision-hint'} data-testid="stack-summary">
             {s.ready ? 'Listo para analizar: balón y jugadores descargados.' : `Para analizar videos faltan: ${missingRequired.map((m) => m.label).join(' y ')}.`}
             {s.ready && missing.length > 0 && <span className="faint"> Sin {missing.map((m) => m.label.toLowerCase()).join(', ')}, el análisis sale sin esa parte (y lo dice).</span>}
@@ -108,8 +109,8 @@ function StackCard({ m, comp, canEdit, jobId, busy, onDownload, onImported, onEr
           <input ref={file} type="file" accept=".zip,.pt,.safetensors" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importZip(f); }} />
         </>}
       </div>}
-      {m.zip && !m.present && <div className="faint">Si Google Drive no deja descargarlo: abre <a className="link" href={m.zip.page} target="_blank" rel="noreferrer">{m.zip.name} en Google Drive</a>,
-        descárgalo en el navegador e impórtalo aquí. Se hacen las mismas comprobaciones.</div>}
+      {m.zip && !m.present && <div className="faint">Si {m.zip.host ?? 'Google Drive'} no deja descargarlo: abre <a className="link" href={m.zip.page} target="_blank" rel="noreferrer">{m.zip.name} en {m.zip.host ?? 'Google Drive'}</a>,
+        descárgalo en el navegador e impórtalo aquí{m.zip.files && m.zip.files.length > 1 ? ' (uno por uno)' : ''}. Se hacen las mismas comprobaciones.</div>}
     </div>
   );
 }
